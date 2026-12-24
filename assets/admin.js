@@ -1,0 +1,173 @@
+/* Admin view: shown only when the server says the signed-in account is an admin.
+   The server checks the admin list on every call; hiding or showing this UI is only cosmetic. */
+(function () {
+  'use strict';
+  var app = window.IbhanApp;
+  if (!app) return;
+  var t = app.t, h = app.h, clear = app.clear;
+  var st = { data: null, tab: 'requests', busy: false, filter: 'all', from: '', to: '' };
+
+  function $(id) { return document.getElementById(id); }
+  function section() { return $('admin'); }
+  function root() { return $('adminApp'); }
+
+  app.startAdmin = function () {
+    section().hidden = false;
+    load();
+    if (location.hash === '#admin') setTimeout(function () { section().scrollIntoView({ behavior: 'smooth' }); }, 300);
+  };
+  app.onSignOut = function () { st.data = null; section().hidden = true; };
+  app.renderAdmin = render;
+
+  function load() {
+    st.busy = true; render();
+    return app.api('admin', {}, true).then(function (d) { st.busy = false; st.data = d; render(); },
+      function (e) { st.busy = false; app.toast(app.errText(e)); render(); });
+  }
+
+  function act(action, payload, ask) {
+    if (ask && !window.confirm(ask)) return;
+    st.busy = true; render();
+    app.api(action, payload, true).then(function (d) {
+      st.busy = false; st.data = d;
+      var w = d.warnings || [];
+      app.toast(w.length ? w.map(function (c) { return t('aWarn' + c); }).join(' ') : t('aDone'));
+      render(); app.loadSlots();
+    }, function (e) { st.busy = false; app.toast(app.errText(e)); load(); });
+  }
+
+  function genderText(g) { return g === 'female' ? t('gFemale') : g === 'other' ? t('gOther') : g; }
+  function sortByStart(a, b) { return (a.date + a.time) < (b.date + b.time) ? -1 : 1; }
+
+  function card(b, buttons) {
+    var kv = h('dl', { class: 'kv' },
+      h('dt', { text: t('aMobile') }), h('dd', {}, h('a', { href: 'tel:+91' + b.mobile, text: b.mobile })),
+      h('dt', { text: t('aEmail') }), h('dd', { text: b.email }),
+      b.reason ? [h('dt', { text: t('aReason') }), h('dd', { text: b.reason })] : null,
+      b.utr ? [h('dt', { text: t('aUtr') }), h('dd', {}, h('span', { class: 'utr-big', text: b.utr }), ' ',
+        h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { app.copyText(b.utr, e.target); } }))] : null,
+      h('dt', { text: t('aRequested') }), h('dd', { text: app.fmtClock(b.utrAt || b.createdAt) + ', ' + app.fmtDay(String(b.utrAt || b.createdAt).slice(0, 10), { weekday: undefined }) }),
+      b.meetLink ? [h('dt', { text: 'Meet' }), h('dd', {}, h('a', { href: b.meetLink, target: '_blank', rel: 'noopener', text: b.meetLink }))] : null,
+      b.notes ? [h('dt', { text: '!' }), h('dd', { text: b.notes })] : null);
+    return h('li', { class: 'item' },
+      h('div', { class: 'item-head' },
+        h('b', { text: app.when(b) + ' · ' + app.modeLabel(b.mode) }),
+        h('span', { class: 'badge s-' + b.status, text: t('s' + b.status) })),
+      h('p', { text: b.name + ', ' + b.age + ', ' + genderText(b.gender) }),
+      kv,
+      buttons && buttons.length ? h('div', { class: 'actions' }, buttons) : null);
+  }
+
+  function btn(cls, key, onclick) {
+    return h('button', { class: 'btn btn-sm ' + cls, type: 'button', disabled: st.busy, text: t(key), onclick: onclick });
+  }
+
+  function render() {
+    var el = root();
+    if (!el) return;
+    clear(el);
+    var d = st.data;
+    if (!d) { el.appendChild(h('p', { class: 'muted', text: t('loading') })); return; }
+    var fee = (d.payment && d.payment.fee) || 500;
+    var nowIso = d.now;
+    var pending = d.bookings.filter(function (b) { return b.status === 'PENDING'; }).sort(sortByStart);
+    var holding = d.bookings.filter(function (b) { return b.status === 'HOLD'; }).sort(sortByStart);
+    var upcoming = d.bookings.filter(function (b) { return b.status === 'CONFIRMED' && b.date + 'T' + b.time >= nowIso.slice(0, 16); }).sort(sortByStart);
+    var history = d.bookings.filter(function (b) { return pending.indexOf(b) < 0 && holding.indexOf(b) < 0 && upcoming.indexOf(b) < 0; })
+      .sort(function (a, b) { return sortByStart(b, a); });
+
+    el.appendChild(h('div', { class: 'toolbar' },
+      h('span', { class: 'muted', text: t('aSignedIn', { email: d.me }) }),
+      h('span', { class: 'actions' },
+        btn('btn-light', 'aRefresh', load),
+        btn('btn-light', 'aBookAsPatient', function () { app.state.patientView = true; app.render(); $('book').scrollIntoView({ behavior: 'smooth' }); }))));
+
+    el.appendChild(h('div', { class: 'pausebox' + (d.paused ? ' on' : '') },
+      h('b', { text: d.paused ? t('aPausedOn', { by: d.pausedBy }) : t('aPausedOff') }),
+      d.paused ? btn('btn-green', 'aResume', function () { act('pause', { paused: false }); })
+        : btn('btn-danger', 'aPause', function () { act('pause', { paused: true }, t('aPauseAsk')); })));
+
+    var tabs = [
+      { id: 'requests', key: 'aTabRequests', count: pending.length },
+      { id: 'upcoming', key: 'aTabUpcoming', count: 0 },
+      { id: 'slots', key: 'aTabSlots', count: 0 },
+      { id: 'history', key: 'aTabHistory', count: 0 }
+    ];
+    el.appendChild(h('div', { class: 'tabs', role: 'tablist' }, tabs.map(function (x) {
+      return h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': String(st.tab === x.id), onclick: function () { st.tab = x.id; render(); } },
+        t(x.key), x.count ? h('span', { class: 'count', text: String(x.count) }) : null);
+    })));
+
+    if (st.tab === 'requests') {
+      if (!pending.length) el.appendChild(h('p', { class: 'muted', text: t('aNoRequests') }));
+      el.appendChild(h('ul', { class: 'list cols' }, pending.map(function (b) {
+        var vars = { name: b.name, fee: fee, utr: b.utr };
+        return card(b, [
+          btn('btn-green', 'aConfirm', function () { act('confirm', { id: b.id }, t('aConfirmAsk', vars)); }),
+          btn('btn-danger', 'aRelease', function () { act('release', { id: b.id }, t('aReleaseAsk', vars)); })
+        ]);
+      })));
+      if (holding.length) {
+        el.appendChild(h('h3', { text: t('sHOLD') }));
+        el.appendChild(h('ul', { class: 'list cols' }, holding.map(function (b) {
+          var li = card(b, []);
+          li.insertBefore(h('p', { class: 'small muted', text: t('aHolding', { time: app.fmtClock(b.holdExpiresAt) }) }), li.children[1]);
+          return li;
+        })));
+      }
+    } else if (st.tab === 'upcoming') {
+      if (!upcoming.length) el.appendChild(h('p', { class: 'muted', text: t('aNoUpcoming') }));
+      el.appendChild(h('ul', { class: 'list cols' }, upcoming.map(function (b) {
+        return card(b, [btn('btn-danger', 'aCancel', function () { act('cancel', { id: b.id }, t('aCancelAsk', { name: b.name })); })]);
+      })));
+    } else if (st.tab === 'slots') {
+      renderSlots(el, d);
+    } else {
+      var statuses = ['all', 'CONFIRMED', 'CANCELLED', 'RELEASED', 'EXPIRED'];
+      el.appendChild(h('div', { class: 'field' }, h('label', { for: 'histFilter', text: t('aStatusFilter') }),
+        h('select', { id: 'histFilter', onchange: function (e) { st.filter = e.target.value; render(); } }, statuses.map(function (s) {
+          return h('option', { value: s, selected: st.filter === s, text: s === 'all' ? t('aAll') : t('s' + s) });
+        }))));
+      var list = history.filter(function (b) { return st.filter === 'all' || b.status === st.filter; });
+      if (!list.length) el.appendChild(h('p', { class: 'muted', text: t('aNoHistory') }));
+      el.appendChild(h('ul', { class: 'list cols' }, list.map(function (b) { return card(b, []); })));
+    }
+  }
+
+  function renderSlots(el, d) {
+    el.appendChild(h('p', { class: 'small muted', text: t('aSlotHint') }));
+    d.days.forEach(function (day) {
+      el.appendChild(h('div', { class: 'dayhead' },
+        h('b', { text: app.fmtDay(day.date) }),
+        day.closed ? btn('btn-green', 'aDayOpen', function () { act('unblock', { date: day.date }); })
+          : btn('btn-danger', 'aDayClose', function () { act('block', { date: day.date }); })));
+      el.appendChild(h('div', { class: 'slots' }, day.slots.map(function (s) {
+        var clickable = !day.closed && (s.status === 'open' || s.blocked) && !st.busy;
+        var labels = { open: 'lOpen', held: 'lHeld', booked: 'lBooked', closed: 'lClosed', past: 'lClosed' };
+        return h('button', {
+          class: 'slot ' + s.status + (s.blocked ? ' blocked' : ''), type: 'button', disabled: !clickable,
+          onclick: function () { act(s.blocked ? 'unblock' : 'block', { date: day.date, time: s.time }); }
+        }, app.fmtTime(s.time), h('small', { text: t(labels[s.status]) }));
+      })));
+    });
+
+    el.appendChild(h('h3', { text: t('aRangeTitle') }));
+    var fromIn = h('input', { type: 'date', id: 'rFrom', value: st.from, onchange: function (e) { st.from = e.target.value; } });
+    var toIn = h('input', { type: 'date', id: 'rTo', value: st.to, onchange: function (e) { st.to = e.target.value; } });
+    el.appendChild(h('div', { class: 'range' },
+      h('div', { class: 'field' }, h('label', { for: 'rFrom', text: t('aFrom') }), fromIn),
+      h('div', { class: 'field' }, h('label', { for: 'rTo', text: t('aTo') }), toIn),
+      btn('btn-danger', 'aRangeClose', function () {
+        if (!fromIn.value) return;
+        act('block', { from: fromIn.value, to: toIn.value || fromIn.value });
+      })));
+
+    var days = d.blocks.filter(function (k) { return k.type === 'DAY'; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    el.appendChild(h('h3', { text: t('aClosedDays') }));
+    if (!days.length) el.appendChild(h('p', { class: 'muted', text: t('aNoClosedDays') }));
+    el.appendChild(h('ul', { class: 'list' }, days.map(function (k) {
+      return h('li', { class: 'item item-head' }, h('span', { text: app.fmtDay(k.date) }),
+        btn('btn-light', 'aOpenDay', function () { act('unblock', { date: k.date }); }));
+    })));
+  }
+})();

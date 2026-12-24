@@ -1,0 +1,462 @@
+/* Ibhan Clinic booking app: language switch, Google sign-in, slot booking, payment, my bookings.
+   All user-provided text is inserted with textContent (never innerHTML). */
+(function () {
+  'use strict';
+  var CFG = window.IBHAN_CONFIG || {};
+  var I18N = window.IBHAN_I18N;
+  var TZ = 'Asia/Kolkata';
+  var state = {
+    lang: 'hi', token: null, user: null, me: null, slots: null, slotsError: false,
+    day: null, slot: null, form: { gender: '', mode: 'clinic', consent: false },
+    hold: null, done: null, busy: false, error: '', timer: null, patientView: false
+  };
+  var app = {}; // shared with admin.js
+  window.IbhanApp = app;
+
+  // ---------- helpers ----------
+  function $(id) { return document.getElementById(id); }
+  function t(key, vars) {
+    var s = (I18N[state.lang] && I18N[state.lang][key]);
+    if (s == null) s = I18N.en[key] != null ? I18N.en[key] : key;
+    return String(s).replace(/\{(\w+)\}/g, function (_, k) { return vars && vars[k] != null ? vars[k] : ''; });
+  }
+  function h(tag, attrs) {
+    var el = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v == null || v === false) return;
+      if (k === 'text') el.textContent = v;
+      else if (k === 'class') el.className = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else if (v === true) el.setAttribute(k, '');
+      else el.setAttribute(k, v);
+    });
+    for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
+    return el;
+  }
+  function add(el, c) {
+    if (c == null || c === false) return;
+    if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+    el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function dateObj(ymd) { return new Date(ymd + 'T12:00:00+05:30'); }
+  function fmtDay(ymd, opts) {
+    return new Intl.DateTimeFormat(state.lang === 'hi' ? 'hi-IN' : 'en-IN',
+      Object.assign({ weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ }, opts || {})).format(dateObj(ymd));
+  }
+  function fmtTime(hm) {
+    var p = hm.split(':'), hr = Number(p[0]), h12 = ((hr + 11) % 12) + 1;
+    if (state.lang === 'hi') return (hr < 12 ? t('morning') : t('afternoon')) + ' ' + h12 + ':' + p[1];
+    return h12 + ':' + p[1] + (hr < 12 ? ' AM' : ' PM');
+  }
+  function fmtClock(iso) {
+    return new Intl.DateTimeFormat(state.lang === 'hi' ? 'hi-IN' : 'en-IN', { hour: 'numeric', minute: '2-digit', timeZone: TZ }).format(new Date(iso));
+  }
+  function when(b) { return fmtDay(b.date) + ', ' + fmtTime(b.time); }
+  function modeLabel(m) { return m === 'online' ? t('modeOnline') : t('modeClinic'); }
+  function errText(err) {
+    var code = (err && err.code) || 'SERVER';
+    var s = I18N[state.lang]['e' + code];
+    return s || (err && err.message) || t('eSERVER');
+  }
+  function toast(msg) {
+    var old = document.querySelector('.toast');
+    if (old) old.remove();
+    var el = h('div', { class: 'toast', role: 'status', text: msg });
+    document.body.appendChild(el);
+    setTimeout(function () { el.remove(); }, 4500);
+  }
+  app.t = t; app.h = h; app.clear = clear; app.fmtDay = fmtDay; app.fmtTime = fmtTime; app.fmtClock = fmtClock;
+  app.when = when; app.modeLabel = modeLabel; app.errText = errText; app.toast = toast; app.state = state;
+
+  // ---------- API ----------
+  function api(action, payload, auth) {
+    if (!CFG.API_URL) return Promise.reject({ code: 'AUTH_NOT_CONFIGURED' });
+    var body = Object.assign({ action: action }, payload || {});
+    if (auth) body.idToken = state.token;
+    return fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' })
+      .then(function (r) { return r.json(); }, function () { throw { code: 'NETWORK' }; })
+      .then(function (data) {
+        if (data && data.ok) return data.result;
+        var e = (data && data.error) || { code: 'SERVER' };
+        if (e.code === 'AUTH_INVALID' || e.code === 'AUTH_REQUIRED') signOut(true);
+        throw e;
+      }, function (e) { throw e && e.code ? e : { code: 'SERVER' }; });
+  }
+  app.api = api;
+
+  // ---------- language ----------
+  function applyLang() {
+    document.documentElement.lang = state.lang;
+    document.querySelectorAll('[data-i18n]').forEach(function (el) { el.textContent = t(el.getAttribute('data-i18n')); });
+    var b = $('langBtn');
+    b.textContent = state.lang === 'hi' ? 'English' : 'हिंदी';
+    b.setAttribute('lang', state.lang === 'hi' ? 'en' : 'hi');
+    renderSignInButton();
+    render();
+    if (app.renderAdmin) app.renderAdmin();
+  }
+
+  // ---------- Google sign-in ----------
+  function decodeJwt(tok) {
+    try {
+      var p = tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      var json = decodeURIComponent(atob(p).split('').map(function (c) { return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2); }).join(''));
+      return JSON.parse(json);
+    } catch (e) { return null; }
+  }
+  function tokenValid(tok) { var p = tok && decodeJwt(tok); return !!(p && p.exp * 1000 > Date.now() + 60000); }
+  var gsiReady = false;
+  function initGsi() {
+    if (gsiReady || !CFG.CLIENT_ID || !window.google || !google.accounts || !google.accounts.id) return;
+    google.accounts.id.initialize({
+      client_id: CFG.CLIENT_ID, callback: onCredential, auto_select: true, cancel_on_tap_outside: true,
+      itp_support: true, use_fedcm_for_prompt: true, context: 'signin'
+    });
+    gsiReady = true;
+    renderSignInButton();
+    if (!state.token && localStorage.getItem('ibhan.signedIn') === '1') google.accounts.id.prompt();
+  }
+  function renderSignInButton() {
+    var el = $('gsiButton');
+    if (!el || !gsiReady) return;
+    clear(el);
+    google.accounts.id.renderButton(el, { type: 'standard', theme: 'filled_blue', size: 'large', text: 'signin_with', shape: 'pill', locale: state.lang === 'hi' ? 'hi' : 'en' });
+  }
+  function onCredential(resp) {
+    if (!resp || !resp.credential) return;
+    state.token = resp.credential;
+    sessionStorage.setItem('ibhan.idToken', state.token);
+    localStorage.setItem('ibhan.signedIn', '1');
+    var p = decodeJwt(state.token) || {};
+    state.user = { email: p.email, name: p.name };
+    loadMe();
+  }
+  function signOut(silent) {
+    state.token = null; state.user = null; state.me = null; state.hold = null; state.done = null;
+    sessionStorage.removeItem('ibhan.idToken');
+    localStorage.removeItem('ibhan.signedIn');
+    if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    $('topSignOut').hidden = true;
+    if (app.onSignOut) app.onSignOut();
+    render();
+    if (!silent) renderSignInButton();
+  }
+  app.signOut = signOut;
+
+  function loadMe() {
+    $('topSignOut').hidden = !state.token;
+    render();
+    return api('me', {}, true).then(function (me) {
+      state.me = me;
+      var hold = (me.bookings || []).filter(function (b) { return b.status === 'HOLD'; })[0];
+      if (hold && !state.hold) state.hold = { booking: hold, payment: me.payment };
+      if (me.isAdmin && app.startAdmin) app.startAdmin();
+      render();
+    }, function (e) { state.error = errText(e); render(); });
+  }
+
+  // ---------- slots ----------
+  function loadSlots() {
+    state.slotsError = false;
+    return api('slots', {}).then(function (res) {
+      state.slots = res;
+      var days = res.days || [];
+      if (!state.day || !days.some(function (d) { return d.date === state.day; })) state.day = days.length ? days[0].date : null;
+      if (state.slot) {
+        var still = findSlot(state.slot.date, state.slot.time);
+        if (!still || still.status !== 'open') state.slot = null;
+      }
+      render();
+    }, function () { state.slotsError = true; render(); });
+  }
+  function findSlot(date, time) {
+    var d = ((state.slots && state.slots.days) || []).filter(function (x) { return x.date === date; })[0];
+    return d && d.slots.filter(function (s) { return s.time === time; })[0];
+  }
+
+  // ---------- rendering ----------
+  function render() {
+    var root = $('bookingApp');
+    if (!root) return;
+    if (state.me && state.me.isAdmin && !state.patientView) { root.parentNode.parentNode.hidden = true; return; }
+    root.parentNode.parentNode.hidden = false;
+    clear(root);
+    if (!CFG.API_URL || !CFG.CLIENT_ID) { add(root, h('p', { class: 'notice', text: t('notReady') })); return; }
+    if (state.slotsError) {
+      add(root, h('p', { class: 'notice err', text: t('loadFailed') }),
+        h('button', { class: 'btn btn-outline', type: 'button', text: t('retry'), onclick: loadSlots }));
+      return;
+    }
+    if (!state.slots) { add(root, h('p', { class: 'muted', text: t('loading') })); return; }
+    if (state.error) add(root, h('p', { class: 'notice err', role: 'alert', text: state.error }));
+    if (state.me && state.me.isAdmin && state.patientView) {
+      add(root, h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('aBackToAdmin'), onclick: function () { state.patientView = false; render(); if (app.renderAdmin) app.renderAdmin(); } })));
+    }
+    if (state.done) { add(root, renderDone()); add(root, renderMine()); return; }
+    if (state.hold) { add(root, renderPay()); return; }
+    if (state.slots.paused) add(root, h('p', { class: 'notice', text: t('paused') }));
+    add(root, renderSignInStep());
+    var pending = state.me && (state.me.bookings || []).filter(function (b) { return b.status === 'PENDING'; })[0];
+    if (pending) add(root, h('p', { class: 'notice', text: t('pendingNote', { when: when(pending) }) }));
+    else if (state.token && !state.slots.paused) add(root, renderForm());
+    add(root, renderSlots(!pending && !!state.token && !state.slots.paused));
+    if (state.token && !pending && !state.slots.paused) add(root, renderSubmit());
+    add(root, renderMine());
+  }
+  app.render = render;
+
+  function renderSignInStep() {
+    var box = h('div', { class: 'step' }, h('h3', { text: t('step1') }));
+    if (state.token && state.user) {
+      add(box, h('div', { class: 'who' },
+        h('span', { text: t('signedInAs', { email: state.user.email || '' }) }),
+        h('button', { class: 'linkbtn', type: 'button', text: t('signOut'), onclick: function () { signOut(); } })));
+    } else {
+      add(box, h('p', { class: 'muted', text: t('signInWhy') }), h('div', { id: 'gsiButton' }), h('p', { class: 'small muted', text: t('signInBrowser') }));
+      setTimeout(renderSignInButton, 0);
+    }
+    return box;
+  }
+
+  function field(name, labelKey, input) {
+    return h('div', { class: 'field', id: 'f-' + name }, h('label', { for: 'in-' + name, text: t(labelKey) }), input);
+  }
+  function choices(name, opts, current, onchange) {
+    return h('div', { class: 'choices', role: 'radiogroup' }, opts.map(function (o) {
+      return h('label', { class: 'choice' },
+        h('input', { type: 'radio', name: name, value: o.value, checked: current === o.value, onchange: function () { onchange(o.value); } }),
+        h('span', { text: t(o.key) }));
+    }));
+  }
+  function bindInput(name) {
+    return function (e) { state.form[name] = e.target.value; markBad(name, false); };
+  }
+  function markBad(name, bad) { var f = $('f-' + name); if (f) f.classList.toggle('bad', !!bad); }
+
+  function renderForm() {
+    var f = state.form;
+    var box = h('div', { class: 'step' }, h('h3', { text: t('step2') }));
+    var grid = h('div', { class: 'grid2' });
+    add(grid, field('name', 'fName', h('input', { id: 'in-name', type: 'text', autocomplete: 'name', maxlength: '60', value: f.name || '', oninput: bindInput('name') })));
+    add(grid, field('age', 'fAge', h('input', { id: 'in-age', type: 'number', inputmode: 'numeric', min: '1', max: '110', value: f.age || '', oninput: bindInput('age') })));
+    var g = h('fieldset', { class: 'field span2', id: 'f-gender' }, h('legend', { text: t('fGender') }),
+      choices('gender', [{ value: 'female', key: 'gFemale' }, { value: 'male', key: 'gMale' }, { value: 'other', key: 'gOther' }], f.gender,
+        function (v) { f.gender = v; render(); }));
+    if (f.gender === 'male') add(g, h('p', { class: 'notice err', role: 'alert', text: t('maleMsg') }));
+    add(grid, g);
+    add(grid, field('mobile', 'fMobile', h('input', { id: 'in-mobile', type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', maxlength: '14', value: f.mobile || '', oninput: bindInput('mobile') })));
+    add(grid, h('fieldset', { class: 'field', id: 'f-mode' }, h('legend', { text: t('fMode') }),
+      choices('mode', [{ value: 'clinic', key: 'mClinic' }, { value: 'online', key: 'mOnline' }], f.mode, function (v) { f.mode = v; })));
+    add(grid, h('div', { class: 'field span2', id: 'f-reason' }, h('label', { for: 'in-reason', text: t('fReason') }),
+      h('textarea', { id: 'in-reason', maxlength: '300', placeholder: t('reasonPh'), oninput: bindInput('reason') }, f.reason || '')));
+    add(box, grid);
+    return box;
+  }
+
+  function renderSlots(selectable) {
+    var box = h('div', { class: 'step' }, h('h3', { text: t('step3') }), h('p', { class: 'small muted', text: t('slotRule') }));
+    var days = state.slots.days || [];
+    if (!days.length) { add(box, h('p', { class: 'notice', text: t('noDays') })); return box; }
+    add(box, h('div', { class: 'days', role: 'group' }, days.map(function (d) {
+      return h('button', { class: 'day', type: 'button', 'aria-pressed': String(d.date === state.day), onclick: function () { state.day = d.date; render(); } },
+        h('b', { text: fmtDay(d.date, { weekday: 'long', day: undefined, month: undefined }) }),
+        h('small', { text: fmtDay(d.date, { weekday: undefined, day: 'numeric', month: 'long' }) }));
+    })));
+    var day = days.filter(function (d) { return d.date === state.day; })[0] || days[0];
+    if (day.closed) add(box, h('p', { class: 'notice', text: t('dayClosed') }));
+    var labels = { open: 'lOpen', held: 'lHeld', booked: 'lBooked', closed: 'lClosed', past: 'lClosed' };
+    add(box, h('div', { class: 'slots' }, day.slots.map(function (s) {
+      var chosen = state.slot && state.slot.date === day.date && state.slot.time === s.time;
+      return h('button', {
+        class: 'slot ' + s.status, type: 'button', disabled: s.status !== 'open' || !selectable,
+        'aria-pressed': String(!!chosen), 'aria-label': fmtTime(s.time) + ', ' + t(labels[s.status]),
+        onclick: function () { state.slot = { date: day.date, time: s.time }; state.error = ''; render(); }
+      }, fmtTime(s.time), h('small', { text: t(labels[s.status]) }));
+    })));
+    add(box, h('p', { class: 'legend' },
+      h('span', {}, h('i', { class: 'l-open' }), t('lOpen')), h('span', {}, h('i', { class: 'l-held' }), t('lHeld')),
+      h('span', {}, h('i', { class: 'l-booked' }), t('lBooked')), h('span', {}, h('i', { class: 'l-closed' }), t('lClosed'))));
+    return box;
+  }
+
+  function formProblems() {
+    var f = state.form, bad = [];
+    if (!f.name || f.name.trim().length < 2) bad.push('name');
+    var age = Number(f.age);
+    if (!(age >= 1 && age <= 110) || Math.floor(age) !== age) bad.push('age');
+    if (['female', 'other'].indexOf(f.gender) < 0) bad.push('gender');
+    var m = String(f.mobile || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
+    if (!/^[6-9]\d{9}$/.test(m)) bad.push('mobile');
+    if (!state.slot) bad.push('slot');
+    if (!f.consent) bad.push('consent');
+    return bad;
+  }
+
+  function renderSubmit() {
+    var f = state.form;
+    var box = h('div', { class: 'step' });
+    add(box, h('label', { class: 'consent', id: 'f-consent' },
+      h('input', { type: 'checkbox', checked: !!f.consent, onchange: function (e) { f.consent = e.target.checked; render(); } }),
+      h('span', {}, t('consent') + ' ', h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: '(' + t('consentLink') + ')' }))));
+    if (state.slot) add(box, h('p', { class: 'muted', text: fmtDay(state.slot.date) + ', ' + fmtTime(state.slot.time) }));
+    else add(box, h('p', { class: 'small muted', text: t('pickSlot') }));
+    var male = f.gender === 'male';
+    add(box, h('button', {
+      class: 'btn btn-rose btn-block', type: 'button', disabled: male || state.busy || !f.consent || !state.slot,
+      text: state.busy ? t('submitting') : t('submit'), onclick: submitHold
+    }));
+    return box;
+  }
+
+  function submitHold() {
+    var bad = formProblems();
+    ['name', 'age', 'gender', 'mobile'].forEach(function (k) { markBad(k, bad.indexOf(k) >= 0); });
+    if (bad.length) { state.error = bad.indexOf('slot') >= 0 && bad.length === 1 ? t('pickSlot') : t('eBAD_INPUT'); render(); return; }
+    var f = state.form;
+    state.busy = true; state.error = ''; render();
+    api('hold', {
+      name: f.name, age: Number(f.age), gender: f.gender, mobile: f.mobile, mode: f.mode, reason: f.reason || '',
+      consent: true, date: state.slot.date, time: state.slot.time
+    }, true).then(function (res) {
+      state.busy = false; state.hold = res; state.slot = null; render();
+      window.scrollTo({ top: $('book').offsetTop - 70, behavior: 'smooth' });
+    }, function (e) {
+      state.busy = false; state.error = errText(e);
+      if (e.code === 'SLOT_TAKEN' || e.code === 'SLOT_CLOSED') state.slot = null;
+      render(); loadSlots();
+    });
+  }
+
+  function renderPay() {
+    var b = state.hold.booking, pay = state.hold.payment || (state.slots && state.slots.payment) || { fee: 500, upiId: '' };
+    var box = h('div', { class: 'pay' });
+    var qr = h('div', { class: 'pay-qr' },
+      h('img', { src: 'assets/upi-qr.png', alt: t('qrAlt'), width: '240', height: '240' }),
+      h('div', { class: 'upi' }, h('span', { text: t('upiId') + ':' }), h('code', { text: pay.upiId }),
+        h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { copyText(pay.upiId, e.target); } })));
+    var left = Date.parse(b.holdExpiresAt) - Date.now();
+    var timer = h('p', { class: 'timer' + (left <= 0 ? ' out' : ''), id: 'holdTimer' });
+    var utrIn = h('input', { id: 'in-utr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]{12}', placeholder: '123456789012' });
+    var errP = h('p', { class: 'notice err', role: 'alert', hidden: !state.error, text: state.error });
+    var submitBtn = h('button', { class: 'btn btn-rose btn-block', type: 'button', text: state.busy ? t('utrSending') : t('utrSubmit'), disabled: state.busy });
+    submitBtn.addEventListener('click', function () { submitUtr(utrIn.value); });
+    utrIn.addEventListener('input', function () { utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12); });
+    var right = h('div', {},
+      h('h3', { text: t('payTitle', { fee: pay.fee }) }),
+      h('p', { class: 'muted', text: t('payFor', { when: when(b), mode: modeLabel(b.mode) }) }),
+      timer,
+      h('p', { text: t('payHow', { fee: pay.fee }) }),
+      h('div', { class: 'field utr', id: 'f-utr' }, h('label', { for: 'in-utr', text: t('utrLabel') }), utrIn, h('p', { class: 'small muted', text: t('utrHelp') })),
+      errP, submitBtn,
+      h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('otherSlot'), onclick: function () { state.hold = null; state.error = ''; render(); loadSlots(); } })));
+    add(box, [qr, right]);
+    startTimer(b, timer);
+    return box;
+  }
+
+  // The timer element is created before it is attached to the page, so keep a reference
+  // and stop only once it has been shown and then removed by a later render.
+  function startTimer(b, el) {
+    clearInterval(state.timer);
+    function tick() {
+      if (el._seen && !el.isConnected) { clearInterval(state.timer); return; }
+      if (el.isConnected) el._seen = true;
+      var ms = Date.parse(b.holdExpiresAt) - Date.now();
+      if (ms <= 0) {
+        el.className = 'notice';
+        el.textContent = t('timeUp');
+        clearInterval(state.timer);
+        return;
+      }
+      var s = Math.ceil(ms / 1000), mm = Math.floor(s / 60), ss = s % 60;
+      el.textContent = t('payTimer', { time: fmtClock(b.holdExpiresAt) }) + ' · ' + mm + ':' + (ss < 10 ? '0' : '') + ss;
+    }
+    tick();
+    state.timer = setInterval(tick, 1000);
+  }
+
+  function copyText(text, btn) {
+    function ok() { btn.textContent = t('copied'); setTimeout(function () { btn.textContent = t('copy'); }, 2000); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback);
+    else fallback();
+    function fallback() {
+      var ta = h('textarea', {}, text);
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); ok(); } catch (e) { /* user can copy by hand */ }
+      ta.remove();
+    }
+  }
+  app.copyText = copyText;
+
+  function submitUtr(value) {
+    var utr = String(value || '').replace(/\D/g, '');
+    if (!/^\d{12}$/.test(utr)) { state.error = t('utrBad'); markBad('utr', true); render(); return; }
+    state.busy = true; state.error = ''; render();
+    api('utr', { id: state.hold.booking.id, utr: utr }, true).then(function (res) {
+      state.busy = false; state.done = res.booking; state.hold = null; render();
+      loadSlots(); if (state.token) api('me', {}, true).then(function (me) { state.me = me; render(); }, function () {});
+    }, function (e) {
+      state.busy = false; state.error = errText(e);
+      if (e.code === 'LATE_SLOT_GONE' || e.code === 'HOLD_EXPIRED') { state.hold = null; loadSlots(); }
+      render();
+    });
+  }
+
+  function renderDone() {
+    return h('div', { class: 'done' },
+      h('div', { class: 'tick', 'aria-hidden': 'true', text: '✓' }),
+      h('h3', { text: t('doneTitle') }),
+      h('p', { text: t('doneText', { email: (state.user && state.user.email) || '' }) }),
+      h('p', { class: 'muted', text: when(state.done) + ' · ' + modeLabel(state.done.mode) }));
+  }
+
+  function renderMine() {
+    var list = (state.me && state.me.bookings || []).filter(function (b) { return b.status !== 'EXPIRED'; });
+    if (!list.length) return null;
+    var box = h('div', { class: 'step' }, h('h3', { text: t('myTitle') }));
+    add(box, h('ul', { class: 'list' }, list.map(function (b) {
+      return h('li', { class: 'item' },
+        h('div', { class: 'item-head' }, h('b', { text: when(b) }), h('span', { class: 'badge s-' + b.status, text: t('s' + b.status) })),
+        h('p', { class: 'small muted', text: modeLabel(b.mode) + ' · ' + b.name + (b.utr ? ' · UTR ' + b.utr : '') }),
+        b.meetLink ? h('a', { class: 'btn btn-green btn-sm', href: b.meetLink, target: '_blank', rel: 'noopener', text: t('joinMeet') }) : null);
+    })));
+    add(box, h('p', { class: 'small muted', text: t('cancelInfo') }));
+    return box;
+  }
+
+  // ---------- start ----------
+  function start() {
+    var saved = localStorage.getItem('ibhan.lang');
+    if (saved === 'en' || saved === 'hi') state.lang = saved;
+    $('langBtn').addEventListener('click', function () {
+      state.lang = state.lang === 'hi' ? 'en' : 'hi';
+      localStorage.setItem('ibhan.lang', state.lang);
+      applyLang();
+    });
+    $('topSignOut').addEventListener('click', function () { signOut(); });
+    var tok = sessionStorage.getItem('ibhan.idToken');
+    if (tok && tokenValid(tok)) {
+      state.token = tok;
+      var p = decodeJwt(tok) || {};
+      state.user = { email: p.email, name: p.name };
+    }
+    applyLang();
+    if (CFG.API_URL && CFG.CLIENT_ID) {
+      loadSlots();
+      if (state.token) loadMe();
+      var tries = 0;
+      (function waitGsi() {
+        if (window.google && google.accounts && google.accounts.id) initGsi();
+        else if (tries++ < 50) setTimeout(waitGsi, 200);
+      })();
+      setInterval(function () { if (!state.hold && !document.hidden) loadSlots(); }, 60000);
+    }
+  }
+  app.loadSlots = loadSlots;
+  app.loadMe = loadMe;
+  // Deferred scripts run before DOMContentLoaded, so admin.js is loaded by the time start() runs.
+  if (document.readyState === 'complete') start();
+  else document.addEventListener('DOMContentLoaded', start);
+})();
