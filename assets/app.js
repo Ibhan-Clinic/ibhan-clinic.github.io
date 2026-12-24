@@ -426,7 +426,7 @@
     add(box, h('button', {
       class: 'btn btn-rose btn-block', type: 'button', disabled: male || state.busy || !f.consent || !state.slot,
       'aria-busy': state.busy ? 'true' : null, onclick: submitHold
-    }, state.busy ? spinner() : null, state.busy ? t('submitting') : t('submit')));
+    }, state.busy ? spinner() : null, state.busy ? t('submitting') : t('submit', { fee: (state.slots && state.slots.payment && state.slots.payment.fee) || 500 })));
     return box;
   }
   function spinner() { return h('span', { class: 'spin', 'aria-hidden': 'true' }); }
@@ -461,7 +461,8 @@
     var left = Date.parse(b.holdExpiresAt) - Date.now();
     var timer = h('p', { class: 'timer' + (left <= 0 ? ' out' : ''), id: 'holdTimer' });
     // The typed UTR is kept in state so an error message (which redraws this panel) doesn't wipe it.
-    var utrIn = h('input', { id: 'in-utr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]{12}',
+    // inputmode + pattern [0-9]* bring up the number keypad on Android and iPhone (older iPhones need the pattern).
+    var utrIn = h('input', { id: 'in-utr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]*', enterkeyhint: 'done',
       placeholder: t('utrPh'), value: state.utrDraft || '' });
     var errP = h('p', { class: 'notice err', role: 'alert', hidden: !state.error, text: state.error });
     var submitBtn = h('button', { class: 'btn btn-rose btn-block', type: 'button', disabled: state.busy, 'aria-busy': state.busy ? 'true' : null },
@@ -472,7 +473,7 @@
       state.utrDraft = utrIn.value;
     });
     var right = h('div', {},
-      h('h3', { text: t('payTitle', { fee: pay.fee }) }),
+      h('h3', { class: 'pay-title', text: t('payTitle', { fee: pay.fee }) }),
       h('p', { class: 'muted', text: t('payFor', { when: when(b), mode: modeLabel(b.mode) }) }),
       timer,
       h('p', { text: t('payHow', { fee: pay.fee }) }),
@@ -483,7 +484,7 @@
       errP, submitBtn,
       h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('otherSlot'), onclick: function () { state.hold = null; state.error = ''; state.utrDraft = ''; render(); loadSlots(); } })));
     add(box, [qr, right]);
-    startTimer(b, timer);
+    startTimer(b, timer, pay.fee);
     return box;
   }
 
@@ -527,7 +528,7 @@
     closeBtn.focus();
   }
 
-  function startTimer(b, el) {
+  function startTimer(b, el, fee) {
     clearInterval(state.timer);
     function tick() {
       if (el._seen && !el.isConnected) { clearInterval(state.timer); return; }
@@ -540,7 +541,7 @@
         return;
       }
       var s = Math.ceil(ms / 1000), mm = Math.floor(s / 60), ss = s % 60;
-      el.textContent = t('payTimer', { time: fmtClock(b.holdExpiresAt) }) + ' · ' + mm + ':' + (ss < 10 ? '0' : '') + ss;
+      el.textContent = t('payTimer', { fee: fee, left: mm + ':' + (ss < 10 ? '0' : '') + ss });
     }
     tick();
     state.timer = setInterval(tick, 1000);
