@@ -109,18 +109,48 @@
       return JSON.parse(json);
     } catch (e) { return null; }
   }
-  function tokenValid(tok) { var p = tok && decodeJwt(tok); return !!(p && p.exp * 1000 > Date.now() + 60000); }
-  var gsiReady = false, gsiLang = null;
+  // Signed-in state is kept for this browser tab only: { token, exp (ms), email, name }.
+  function saveAuth() {
+    sessionStorage.setItem('ibhan.auth', JSON.stringify({ token: state.token, exp: state.tokenExp, email: state.user && state.user.email, name: state.user && state.user.name }));
+    localStorage.setItem('ibhan.signedIn', '1');
+  }
+  function restoreAuth() {
+    try {
+      var a = JSON.parse(sessionStorage.getItem('ibhan.auth') || 'null');
+      if (!a || !a.token || !(a.exp > Date.now() + 60000)) return false;
+      state.token = a.token; state.tokenExp = a.exp; state.user = { email: a.email, name: a.name };
+      return true;
+    } catch (e) { return false; }
+  }
+  var gsiReady = false, gsiLang = null, tokenClient = null;
   function initGsi() {
     if (gsiReady || !CFG.CLIENT_ID || !window.google || !google.accounts || !google.accounts.id) return;
     google.accounts.id.initialize({
       client_id: CFG.CLIENT_ID, callback: onCredential, auto_select: true, cancel_on_tap_outside: true,
       itp_support: true, use_fedcm_for_prompt: true, context: 'signin'
     });
+    // Same Google sign-in window as the button, opened from our own click (a slot tap while signed out).
+    if (google.accounts.oauth2) {
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: CFG.CLIENT_ID, scope: 'openid email profile', prompt: '', callback: onAccessToken
+      });
+    }
     gsiReady = true;
     renderSignInButton();
     updateHeader();
     if (!state.token && localStorage.getItem('ibhan.signedIn') === '1') google.accounts.id.prompt();
+  }
+  function openSignIn() {
+    if (tokenClient) tokenClient.requestAccessToken();
+    else if (gsiReady) google.accounts.id.prompt();
+  }
+  function onAccessToken(resp) {
+    if (!resp || !resp.access_token) return;
+    state.token = resp.access_token;
+    state.tokenExp = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
+    state.user = { email: '', name: '' };
+    saveAuth();
+    loadMe();
   }
   // The sign-in button lives in the top bar and is drawn once per language with a fixed width,
   // so it never jumps in size (redrawing it on every page update made it expand and shrink).
@@ -129,9 +159,10 @@
     if (!el || !gsiReady || (gsiLang === state.lang && el.firstChild)) return;
     gsiLang = state.lang;
     clear(el);
+    // width is Google's minimum width: a small value lets the button hug its text without stretching.
     google.accounts.id.renderButton(el, {
       type: 'standard', theme: 'outline', size: 'medium', text: 'signin', shape: 'pill', logo_alignment: 'left',
-      width: window.innerWidth < 520 ? 132 : 170, locale: state.lang === 'hi' ? 'hi' : 'en'
+      width: 80, locale: state.lang === 'hi' ? 'hi' : 'en'
     });
   }
   function updateHeader() {
@@ -142,15 +173,19 @@
   }
   function onCredential(resp) {
     if (!resp || !resp.credential) return;
+    var p = decodeJwt(resp.credential) || {};
     state.token = resp.credential;
-    sessionStorage.setItem('ibhan.idToken', state.token);
-    localStorage.setItem('ibhan.signedIn', '1');
-    var p = decodeJwt(state.token) || {};
+    state.tokenExp = (Number(p.exp) || 0) * 1000;
     state.user = { email: p.email, name: p.name };
+    saveAuth();
     loadMe();
   }
   function signOut(silent) {
-    state.token = null; state.user = null; state.me = null; state.hold = null; state.done = null;
+    if (tokenClient && state.token && !/^eyJ/.test(state.token) && google.accounts.oauth2.revoke) {
+      google.accounts.oauth2.revoke(state.token, function () {});
+    }
+    state.token = null; state.tokenExp = 0; state.user = null; state.me = null; state.hold = null; state.done = null;
+    sessionStorage.removeItem('ibhan.auth');
     sessionStorage.removeItem('ibhan.idToken');
     localStorage.removeItem('ibhan.signedIn');
     if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
@@ -163,6 +198,7 @@
     render();
     return api('me', {}, true).then(function (me) {
       state.me = me;
+      if (state.user && !state.user.email) { state.user = { email: me.email, name: me.name }; saveAuth(); }
       var hold = (me.bookings || []).filter(function (b) { return b.status === 'HOLD'; })[0];
       if (hold && !state.hold) state.hold = { booking: hold, payment: me.payment };
       if (me.isAdmin && app.startAdmin) app.startAdmin();
@@ -275,8 +311,9 @@
         class: 'slot ' + s.status, type: 'button', disabled: s.status !== 'open' || !selectable,
         'aria-pressed': String(!!chosen), 'aria-label': fmtTime(s.time) + ', ' + t(labels[s.status]),
         onclick: function () {
+          // Open Google sign-in straight away (must run inside the tap, or browsers block the window).
+          if (!state.token) openSignIn();
           state.slot = { date: day.date, time: s.time }; state.error = ''; render();
-          if (!state.token && gsiReady) google.accounts.id.prompt();
         }
       }, fmtTime(s.time), h('small', { text: t(labels[s.status]) }));
     })));
@@ -441,12 +478,8 @@
       applyLang();
     });
     $('topSignOut').addEventListener('click', function () { signOut(); });
-    var tok = sessionStorage.getItem('ibhan.idToken');
-    if (tok && tokenValid(tok)) {
-      state.token = tok;
-      var p = decodeJwt(tok) || {};
-      state.user = { email: p.email, name: p.name };
-    }
+    sessionStorage.removeItem('ibhan.idToken'); // older storage key
+    restoreAuth();
     applyLang();
     if (CFG.API_URL && CFG.CLIENT_ID) {
       loadSlots();

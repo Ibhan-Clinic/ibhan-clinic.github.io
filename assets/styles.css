@@ -21,6 +21,7 @@ h3 { font-size: 18px; color: var(--dark); margin-top: 18px; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 .lead { color: var(--muted); margin: 0 0 18px; }
+.lead p { margin: 0 0 4px; }
 
 /* Top bar */
 .topbar { background: var(--dark); color: var(--cream); position: sticky; top: 0; z-index: 5; }
