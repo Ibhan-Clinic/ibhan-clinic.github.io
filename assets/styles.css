@@ -197,7 +197,15 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
   .visit-in { grid-template-columns: 1fr 1fr; }
   .list.cols { grid-template-columns: 1fr 1fr; }
 }
-@media (max-width: 380px) {
+@media (max-width: 520px) {
+  .topbar-in { gap: 6px; }
+  .brand { gap: 8px; }
+  .brand img { width: 40px; height: 40px; }
   .brand-text small { display: none; }
+  .brand-text b { white-space: nowrap; font-size: 17px; }
+  .top-actions { gap: 6px; }
+  .chip { padding: 5px 11px; }
+}
+@media (max-width: 380px) {
   .hero-title { font-size: 28px; }
 }
