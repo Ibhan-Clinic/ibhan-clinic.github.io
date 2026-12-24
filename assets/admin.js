@@ -6,7 +6,7 @@
   if (!app) return;
   var t = app.t, h = app.h, clear = app.clear;
   // pending = which button/slot was clicked, so it can show a spinner until the server answers.
-  var st = { data: null, tab: 'requests', busy: false, pending: '', polling: false, filter: 'all', from: '', to: '' };
+  var st = { data: null, tab: 'slots', busy: false, pending: '', polling: false, filter: 'all', from: '', to: '' };
   var detail = null; // the booked / on-hold slot whose details box is open: { date, time, opener }
 
   function $(id) { return document.getElementById(id); }
@@ -58,7 +58,7 @@
   }
   function isPending(key) { return st.busy && st.pending === key; }
 
-  function genderText(g) { return g === 'female' ? t('gFemale') : g === 'other' ? t('gOther') : g; }
+  function genderText(g) { return g === 'female' ? t('gFemale') : g === 'male' ? t('gMale') : g; }
   function sortByStart(a, b) { return (a.date + a.time) < (b.date + b.time) ? -1 : 1; }
   function stamp(iso) { return iso ? app.fmtClock(iso) + ', ' + app.fmtDay(String(iso).slice(0, 10), { weekday: undefined }) : ''; }
 
@@ -175,9 +175,9 @@
         : btn('btn-danger', 'aPause', function () { act('pause', { paused: true }, t('aPauseAsk'), 'pause'); }, 'pause')));
 
     var tabs = [
+      { id: 'slots', key: 'aTabSlots', count: 0 },
       { id: 'requests', key: 'aTabRequests', count: pending.length },
       { id: 'upcoming', key: 'aTabUpcoming', count: 0 },
-      { id: 'slots', key: 'aTabSlots', count: 0 },
       { id: 'history', key: 'aTabHistory', count: 0 }
     ];
     el.appendChild(h('div', { class: 'tabs', role: 'tablist' }, tabs.map(function (x) {

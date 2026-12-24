@@ -359,7 +359,6 @@
     var g = h('fieldset', { class: 'field span2', id: 'f-gender' }, h('legend', { text: t('fGender') }),
       choices('gender', [{ value: 'female', key: 'gFemale' }, { value: 'male', key: 'gMale' }], f.gender,
         function (v) { f.gender = v; render(); }));
-    if (f.gender === 'male') add(g, h('p', { class: 'notice err', role: 'alert', text: t('maleMsg') }));
     add(grid, g);
     add(grid, field('mobile', 'fMobile', h('input', { id: 'in-mobile', type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', maxlength: '14', value: f.mobile || '', oninput: bindInput('mobile') })));
     add(grid, h('fieldset', { class: 'field', id: 'f-mode' }, h('legend', { text: t('fMode') }),
@@ -405,7 +404,7 @@
     if (!f.name || f.name.trim().length < 2) bad.push('name');
     var age = Number(f.age);
     if (!(age >= 1 && age <= 110) || Math.floor(age) !== age) bad.push('age');
-    if (f.gender !== 'female') bad.push('gender');
+    if (f.gender !== 'female' && f.gender !== 'male') bad.push('gender');
     var m = String(f.mobile || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
     if (!/^[6-9]\d{9}$/.test(m)) bad.push('mobile');
     if (!state.slot) bad.push('slot');
@@ -422,9 +421,8 @@
       h('span', {}, t('consent') + ' ', h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: '(' + t('consentLink') + ')' }))));
     if (state.slot) add(box, h('p', { class: 'muted', text: fmtDay(state.slot.date) + ', ' + fmtTime(state.slot.time) }));
     else add(box, h('p', { class: 'small muted', text: t('pickSlot') }));
-    var male = f.gender === 'male';
     add(box, h('button', {
-      class: 'btn btn-rose btn-block', type: 'button', disabled: male || state.busy || !f.consent || !state.slot,
+      class: 'btn btn-rose btn-block', type: 'button', disabled: state.busy || !f.consent || !state.slot,
       'aria-busy': state.busy ? 'true' : null, onclick: submitHold
     }, state.busy ? spinner() : null, state.busy ? t('submitting') : t('submit', { fee: (state.slots && state.slots.payment && state.slots.payment.fee) || 500 })));
     return box;
@@ -432,7 +430,42 @@
   function spinner() { return h('span', { class: 'spin', 'aria-hidden': 'true' }); }
   app.spinner = spinner;
 
+  // Scroll so `el` sits just below the sticky top bar.
+  function scrollBelowBar(el, gap) {
+    var bar = document.querySelector('.topbar');
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.pageYOffset - (bar ? bar.offsetHeight : 0) - gap, behavior: 'smooth' });
+  }
+  var ONE_COLUMN = '(max-width: 719px)'; // phones: the QR sits above the payment details (styles.css: min-width 720px)
+
+  // Male patients can book only an online video call. Explained in a dialog when Pay is pressed.
+  function openMaleDialog() {
+    if ($('maleDialog')) return;
+    var closeBtn = h('button', { class: 'modal-x', type: 'button', 'aria-label': t('aClose'), title: t('aClose') }, '✕');
+    var okBtn = h('button', { class: 'btn btn-green btn-sm', type: 'button', text: t('utrGotIt') });
+    var overlay = h('div', { class: 'modal-backdrop', id: 'maleDialog' },
+      h('div', { class: 'modal', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'maleDialogTitle', 'aria-describedby': 'maleDialogText' },
+        h('div', { class: 'modal-head' }, h('h3', { id: 'maleDialogTitle', text: t('maleTitle') }), closeBtn),
+        h('p', { id: 'maleDialogText', text: t('maleMsg') }),
+        h('p', { class: 'utr-ok' }, okBtn)));
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
+    function close() {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      // Take the patient to the consultation choice so they can pick the online option.
+      var mode = $('f-mode'), online = mode && mode.querySelector('input[value="online"]');
+      if (mode) scrollBelowBar(mode, 12);
+      if (online) online.focus({ preventScroll: true });
+    }
+    closeBtn.addEventListener('click', close);
+    okBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(overlay);
+    okBtn.focus();
+  }
+
   function submitHold() {
+    if (state.form.gender === 'male' && state.form.mode !== 'online') { openMaleDialog(); return; }
     var bad = formProblems();
     ['name', 'age', 'gender', 'mobile'].forEach(function (k) { markBad(k, bad.indexOf(k) >= 0); });
     if (bad.length) { state.error = bad.indexOf('slot') >= 0 && bad.length === 1 ? t('pickSlot') : t('eBAD_INPUT'); render(); return; }
@@ -443,7 +476,9 @@
       consent: true, date: state.slot.date, time: state.slot.time
     }, true).then(function (res) {
       state.busy = false; state.hold = res; state.slot = null; state.utrDraft = ''; render();
-      window.scrollTo({ top: $('book').offsetTop - 70, behavior: 'smooth' });
+      // Phones: the payment box (QR first) right under the top bar. Wider screens show the whole section.
+      if (window.matchMedia(ONE_COLUMN).matches) scrollBelowBar($('bookingApp'), 8);
+      else window.scrollTo({ top: $('book').offsetTop - 70, behavior: 'smooth' });
     }, function (e) {
       state.busy = false; state.error = errText(e);
       if (e.code === 'SLOT_TAKEN' || e.code === 'SLOT_CLOSED') state.slot = null;
@@ -477,6 +512,7 @@
       h('p', { class: 'muted', text: t('payFor', { when: when(b), mode: modeLabel(b.mode) }) }),
       timer,
       h('p', { text: t('payHow', { fee: pay.fee }) }),
+      h('p', { class: 'notice small fee-note', text: t('bookMeds') }),
       h('div', { class: 'field utr', id: 'f-utr' }, h('label', { for: 'in-utr', text: t('utrLabel') }), utrIn,
         h('p', { class: 'small muted' }, t('utrHelp') + ' ',
           h('button', { class: 'linkbtn utr-what', type: 'button', 'aria-haspopup': 'dialog', text: t('utrWhat'),
@@ -570,6 +606,8 @@
     state.busy = true; state.error = ''; render();
     api('utr', { id: state.hold.booking.id, utr: utr }, true).then(function (res) {
       state.busy = false; state.done = res.booking; state.hold = null; state.utrDraft = ''; render();
+      // Back to the top of the section so the "We've received your request" box is in view.
+      window.scrollTo({ top: $('book').offsetTop - 70, behavior: 'smooth' });
       loadSlots(); if (state.token) api('me', {}, true).then(function (me) { state.me = me; render(); }, function () {});
     }, function (e) {
       state.busy = false; state.error = errText(e);
