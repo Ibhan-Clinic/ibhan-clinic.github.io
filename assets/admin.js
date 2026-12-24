@@ -5,7 +5,8 @@
   var app = window.IbhanApp;
   if (!app) return;
   var t = app.t, h = app.h, clear = app.clear;
-  var st = { data: null, tab: 'requests', busy: false, filter: 'all', from: '', to: '' };
+  // pending = which button/slot was clicked, so it can show a spinner until the server answers.
+  var st = { data: null, tab: 'requests', busy: false, pending: '', filter: 'all', from: '', to: '' };
 
   function $(id) { return document.getElementById(id); }
   function section() { return $('admin'); }
@@ -20,21 +21,23 @@
   app.renderAdmin = render;
 
   function load() {
-    st.busy = true; render();
+    st.busy = true; st.pending = ''; render();
     return app.api('admin', {}, true).then(function (d) { st.busy = false; st.data = d; render(); },
       function (e) { st.busy = false; app.toast(app.errText(e)); render(); });
   }
 
-  function act(action, payload, ask) {
+  function act(action, payload, ask, key) {
+    if (st.busy) return;
     if (ask && !window.confirm(ask)) return;
-    st.busy = true; render();
+    st.busy = true; st.pending = key || action; render();
     app.api(action, payload, true).then(function (d) {
-      st.busy = false; st.data = d;
+      st.busy = false; st.pending = ''; st.data = d;
       var w = d.warnings || [];
       app.toast(w.length ? w.map(function (c) { return t('aWarn' + c); }).join(' ') : t('aDone'));
       render(); app.loadSlots();
-    }, function (e) { st.busy = false; app.toast(app.errText(e)); load(); });
+    }, function (e) { st.busy = false; st.pending = ''; app.toast(app.errText(e)); load(); });
   }
+  function isPending(key) { return st.busy && st.pending === key; }
 
   function genderText(g) { return g === 'female' ? t('gFemale') : g === 'other' ? t('gOther') : g; }
   function sortByStart(a, b) { return (a.date + a.time) < (b.date + b.time) ? -1 : 1; }
@@ -58,8 +61,11 @@
       buttons && buttons.length ? h('div', { class: 'actions' }, buttons) : null);
   }
 
-  function btn(cls, key, onclick) {
-    return h('button', { class: 'btn btn-sm ' + cls, type: 'button', disabled: st.busy, text: t(key), onclick: onclick });
+  // pendingKey: when this button's action is running, it shows a spinner and "Saving…".
+  function btn(cls, key, onclick, pendingKey) {
+    var mine = pendingKey && isPending(pendingKey);
+    return h('button', { class: 'btn btn-sm ' + cls, type: 'button', disabled: st.busy, 'aria-busy': mine ? 'true' : null, onclick: onclick },
+      mine ? app.spinner() : null, mine ? ' ' + t('saving') : t(key));
   }
 
   function render() {
@@ -77,15 +83,16 @@
       .sort(function (a, b) { return sortByStart(b, a); });
 
     el.appendChild(h('div', { class: 'toolbar' },
-      h('span', { class: 'muted', text: t('aSignedIn', { email: d.me }) }),
+      st.busy ? h('span', { class: 'busybar', role: 'status' }, app.spinner(), st.pending ? t('saving') : t('loading'))
+        : h('span', { class: 'muted', text: t('aSignedIn', { email: d.me }) }),
       h('span', { class: 'actions' },
         btn('btn-light', 'aRefresh', load),
         btn('btn-light', 'aBookAsPatient', function () { app.state.patientView = true; app.render(); $('book').scrollIntoView({ behavior: 'smooth' }); }))));
 
     el.appendChild(h('div', { class: 'pausebox' + (d.paused ? ' on' : '') },
       h('b', { text: d.paused ? t('aPausedOn', { by: d.pausedBy }) : t('aPausedOff') }),
-      d.paused ? btn('btn-green', 'aResume', function () { act('pause', { paused: false }); })
-        : btn('btn-danger', 'aPause', function () { act('pause', { paused: true }, t('aPauseAsk')); })));
+      d.paused ? btn('btn-green', 'aResume', function () { act('pause', { paused: false }, null, 'pause'); }, 'pause')
+        : btn('btn-danger', 'aPause', function () { act('pause', { paused: true }, t('aPauseAsk'), 'pause'); }, 'pause')));
 
     var tabs = [
       { id: 'requests', key: 'aTabRequests', count: pending.length },
@@ -103,8 +110,8 @@
       el.appendChild(h('ul', { class: 'list cols' }, pending.map(function (b) {
         var vars = { name: b.name, fee: fee, utr: b.utr };
         return card(b, [
-          btn('btn-green', 'aConfirm', function () { act('confirm', { id: b.id }, t('aConfirmAsk', vars)); }),
-          btn('btn-danger', 'aRelease', function () { act('release', { id: b.id }, t('aReleaseAsk', vars)); })
+          btn('btn-green', 'aConfirm', function () { act('confirm', { id: b.id }, t('aConfirmAsk', vars), 'confirm:' + b.id); }, 'confirm:' + b.id),
+          btn('btn-danger', 'aRelease', function () { act('release', { id: b.id }, t('aReleaseAsk', vars), 'release:' + b.id); }, 'release:' + b.id)
         ]);
       })));
       if (holding.length) {
@@ -118,7 +125,7 @@
     } else if (st.tab === 'upcoming') {
       if (!upcoming.length) el.appendChild(h('p', { class: 'muted', text: t('aNoUpcoming') }));
       el.appendChild(h('ul', { class: 'list cols' }, upcoming.map(function (b) {
-        return card(b, [btn('btn-danger', 'aCancel', function () { act('cancel', { id: b.id }, t('aCancelAsk', { name: b.name })); })]);
+        return card(b, [btn('btn-danger', 'aCancel', function () { act('cancel', { id: b.id }, t('aCancelAsk', { name: b.name }), 'cancel:' + b.id); }, 'cancel:' + b.id)]);
       })));
     } else if (st.tab === 'slots') {
       renderSlots(el, d);
@@ -136,18 +143,22 @@
 
   function renderSlots(el, d) {
     el.appendChild(h('p', { class: 'small muted', text: t('aSlotHint') }));
+    // In the admin view a "closed" slot is always one an admin closed (a single slot or the whole day).
+    var labels = { open: 'lOpen', held: 'lHeld', booked: 'lBooked', closed: 'aBlockedLabel', past: 'lClosed' };
     d.days.forEach(function (day) {
+      var dayKey = 'day:' + day.date;
       el.appendChild(h('div', { class: 'dayhead' },
         h('b', { text: app.fmtDay(day.date) }),
-        day.closed ? btn('btn-green', 'aDayOpen', function () { act('unblock', { date: day.date }); })
-          : btn('btn-danger', 'aDayClose', function () { act('block', { date: day.date }); })));
+        day.closed ? btn('btn-green', 'aDayOpen', function () { act('unblock', { date: day.date }, null, dayKey); }, dayKey)
+          : btn('btn-danger', 'aDayClose', function () { act('block', { date: day.date }, null, dayKey); }, dayKey)));
       el.appendChild(h('div', { class: 'slots' }, day.slots.map(function (s) {
+        var key = 'slot:' + day.date + ' ' + s.time, mine = isPending(key) || isPending(dayKey);
         var clickable = !day.closed && (s.status === 'open' || s.blocked) && !st.busy;
-        var labels = { open: 'lOpen', held: 'lHeld', booked: 'lBooked', closed: 'lClosed', past: 'lClosed' };
         return h('button', {
           class: 'slot ' + s.status + (s.blocked ? ' blocked' : ''), type: 'button', disabled: !clickable,
-          onclick: function () { act(s.blocked ? 'unblock' : 'block', { date: day.date, time: s.time }); }
-        }, app.fmtTime(s.time), h('small', { text: t(labels[s.status]) }));
+          'aria-busy': mine ? 'true' : null,
+          onclick: function () { act(s.blocked ? 'unblock' : 'block', { date: day.date, time: s.time }, null, key); }
+        }, mine ? app.spinner() : null, app.fmtTime(s.time), h('small', { text: mine ? t('saving') : t(labels[s.status]) }));
       })));
     });
 
@@ -159,15 +170,15 @@
       h('div', { class: 'field' }, h('label', { for: 'rTo', text: t('aTo') }), toIn),
       btn('btn-danger', 'aRangeClose', function () {
         if (!fromIn.value) return;
-        act('block', { from: fromIn.value, to: toIn.value || fromIn.value });
-      })));
+        act('block', { from: fromIn.value, to: toIn.value || fromIn.value }, null, 'range');
+      }, 'range')));
 
     var days = d.blocks.filter(function (k) { return k.type === 'DAY'; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
     el.appendChild(h('h3', { text: t('aClosedDays') }));
     if (!days.length) el.appendChild(h('p', { class: 'muted', text: t('aNoClosedDays') }));
     el.appendChild(h('ul', { class: 'list' }, days.map(function (k) {
       return h('li', { class: 'item item-head' }, h('span', { text: app.fmtDay(k.date) }),
-        btn('btn-light', 'aOpenDay', function () { act('unblock', { date: k.date }); }));
+        btn('btn-light', 'aOpenDay', function () { act('unblock', { date: k.date }, null, 'open:' + k.date); }, 'open:' + k.date));
     })));
   }
 })();

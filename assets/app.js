@@ -6,7 +6,7 @@
   var I18N = window.IBHAN_I18N;
   var TZ = 'Asia/Kolkata';
   var state = {
-    lang: 'hi', token: null, user: null, me: null, slots: null, slotsError: false,
+    lang: 'en', token: null, user: null, me: null, slots: null, slotsError: false,
     day: null, slot: null, form: { gender: '', mode: 'clinic', consent: false },
     hold: null, done: null, busy: false, error: '', timer: null, patientView: false
   };
@@ -166,10 +166,11 @@
     });
   }
   function updateHeader() {
-    var signedIn = !!state.token;
+    var signedIn = !!state.token, email = (signedIn && state.user && state.user.email) || '';
     $('gsiTop').hidden = signedIn || !gsiReady;
-    $('topSignOut').hidden = !signedIn;
-    $('topSignOut').title = signedIn && state.user ? state.user.email || '' : '';
+    $('whoTop').hidden = !signedIn;
+    $('whoEmail').textContent = email;
+    $('whoEmail').title = email;
   }
   function onCredential(resp) {
     if (!resp || !resp.credential) return;
@@ -347,10 +348,12 @@
     var male = f.gender === 'male';
     add(box, h('button', {
       class: 'btn btn-rose btn-block', type: 'button', disabled: male || state.busy || !f.consent || !state.slot,
-      text: state.busy ? t('submitting') : t('submit'), onclick: submitHold
-    }));
+      'aria-busy': state.busy ? 'true' : null, onclick: submitHold
+    }, state.busy ? spinner() : null, state.busy ? t('submitting') : t('submit')));
     return box;
   }
+  function spinner() { return h('span', { class: 'spin', 'aria-hidden': 'true' }); }
+  app.spinner = spinner;
 
   function submitHold() {
     var bad = formProblems();
@@ -382,7 +385,8 @@
     var timer = h('p', { class: 'timer' + (left <= 0 ? ' out' : ''), id: 'holdTimer' });
     var utrIn = h('input', { id: 'in-utr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]{12}', placeholder: '123456789012' });
     var errP = h('p', { class: 'notice err', role: 'alert', hidden: !state.error, text: state.error });
-    var submitBtn = h('button', { class: 'btn btn-rose btn-block', type: 'button', text: state.busy ? t('utrSending') : t('utrSubmit'), disabled: state.busy });
+    var submitBtn = h('button', { class: 'btn btn-rose btn-block', type: 'button', disabled: state.busy, 'aria-busy': state.busy ? 'true' : null },
+      state.busy ? spinner() : null, state.busy ? t('utrSending') : t('utrSubmit'));
     submitBtn.addEventListener('click', function () { submitUtr(utrIn.value); });
     utrIn.addEventListener('input', function () { utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12); });
     var right = h('div', {},
