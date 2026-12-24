@@ -125,7 +125,7 @@
     var el = $('gsiButton');
     if (!el || !gsiReady) return;
     clear(el);
-    google.accounts.id.renderButton(el, { type: 'standard', theme: 'filled_blue', size: 'large', text: 'signin_with', shape: 'pill', locale: state.lang === 'hi' ? 'hi' : 'en' });
+    google.accounts.id.renderButton(el, { type: 'standard', theme: 'filled_blue', size: 'large', text: 'continue_with', shape: 'pill', locale: state.lang === 'hi' ? 'hi' : 'en' });
   }
   function onCredential(resp) {
     if (!resp || !resp.credential) return;
