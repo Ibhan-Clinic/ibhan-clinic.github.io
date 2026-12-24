@@ -290,7 +290,14 @@
     var a = $('admin');
     if (a) a.scrollIntoView({ behavior: 'smooth' });
   }
+  // The doctor works only in the admin view (the switch confused her); the other admins keep "PATIENT VIEW".
+  var NO_PATIENT_VIEW = ['doctorabhilashagarg@gmail.com'];
+  app.canSwitchView = function () {
+    var email = String((state.me && state.me.email) || (state.user && state.user.email) || '').toLowerCase();
+    return NO_PATIENT_VIEW.indexOf(email) < 0;
+  };
   app.showPatientView = function () {
+    if (!app.canSwitchView()) return;
     state.patientView = true;
     render();
     $('book').scrollIntoView({ behavior: 'smooth' });

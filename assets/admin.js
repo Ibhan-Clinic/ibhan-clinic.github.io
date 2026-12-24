@@ -147,12 +147,14 @@
     var el = root();
     if (!el) return;
     clear(el);
-    // "PATIENT VIEW" sits next to the "Admin" heading.
+    // "PATIENT VIEW" sits next to the "Admin" heading (not for the doctor's own account).
     var sw = $('adminViewSwitch');
     if (sw) {
       clear(sw);
-      sw.appendChild(h('button', { class: 'btn btn-sm btn-outline btn-caps', type: 'button', text: t('aPatientView'),
-        onclick: function () { closeDetail(); app.showPatientView(); } }));
+      if (app.canSwitchView()) {
+        sw.appendChild(h('button', { class: 'btn btn-sm btn-outline btn-caps', type: 'button', text: t('aPatientView'),
+          onclick: function () { closeDetail(); app.showPatientView(); } }));
+      }
     }
     var d = st.data;
     if (!d) { el.appendChild(h('p', { class: 'muted', text: t('loading') })); return; }
