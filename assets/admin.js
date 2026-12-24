@@ -147,6 +147,13 @@
     var el = root();
     if (!el) return;
     clear(el);
+    // "PATIENT VIEW" sits next to the "Admin" heading.
+    var sw = $('adminViewSwitch');
+    if (sw) {
+      clear(sw);
+      sw.appendChild(h('button', { class: 'btn btn-sm btn-outline btn-caps', type: 'button', text: t('aPatientView'),
+        onclick: function () { closeDetail(); app.showPatientView(); } }));
+    }
     var d = st.data;
     if (!d) { el.appendChild(h('p', { class: 'muted', text: t('loading') })); return; }
     var fee = (d.payment && d.payment.fee) || 500;
@@ -160,9 +167,7 @@
     el.appendChild(h('div', { class: 'toolbar' },
       st.busy ? h('span', { class: 'busybar', role: 'status' }, app.spinner(), st.pending ? t('saving') : t('loading'))
         : h('span', { class: 'muted', text: t('aSignedIn', { email: d.me }) }),
-      h('span', { class: 'actions' },
-        btn('btn-light', 'aRefresh', load),
-        btn('btn-outline btn-caps', 'aPatientView', function () { closeDetail(); app.showPatientView(); }))));
+      h('span', { class: 'actions' }, btn('btn-light', 'aRefresh', load))));
 
     el.appendChild(h('div', { class: 'pausebox' + (d.paused ? ' on' : '') },
       h('b', { text: d.paused ? t('aPausedOn', { by: d.pausedBy }) : t('aPausedOff') }),

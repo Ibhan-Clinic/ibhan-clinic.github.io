@@ -302,6 +302,14 @@
     updateHeader();
     var isAdmin = !!(state.me && state.me.isAdmin);
     if (isAdmin && $('admin')) $('admin').hidden = !!state.patientView;
+    // "ADMIN VIEW" sits next to the "Book an appointment" heading while an admin is in patient view.
+    var bsw = $('bookViewSwitch');
+    if (bsw) {
+      clear(bsw);
+      if (isAdmin && state.patientView) {
+        add(bsw, h('button', { class: 'btn btn-sm btn-outline btn-caps', type: 'button', text: t('aAdminView'), onclick: showAdminView }));
+      }
+    }
     if (isAdmin && !state.patientView) { $('book').hidden = true; return; }
     $('book').hidden = false;
     clear(root);
@@ -313,10 +321,6 @@
     }
     if (!state.slots) { add(root, h('p', { class: 'muted', text: t('loading') })); return; }
     if (state.error) add(root, h('p', { class: 'notice err', role: 'alert', text: state.error }));
-    if (isAdmin && state.patientView) {
-      add(root, h('div', { class: 'viewswitch' },
-        h('button', { class: 'btn btn-sm btn-outline btn-caps', type: 'button', text: t('aAdminView'), onclick: showAdminView })));
-    }
     if (state.done) { add(root, renderDone()); add(root, renderMine()); return; }
     if (state.hold) { add(root, renderPay()); return; }
     if (state.slots.paused) add(root, h('p', { class: 'notice', text: t('paused') }));
