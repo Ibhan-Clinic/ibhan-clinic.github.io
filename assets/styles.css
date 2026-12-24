@@ -171,6 +171,13 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0; }
 .tab { font: inherit; padding: 8px 14px; border-radius: 999px; border: 1.5px solid #cfc6ad; background: var(--white); cursor: pointer; }
 .tab[aria-selected="true"] { background: var(--dark); color: var(--cream); border-color: var(--dark); }
+.tabs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 14px 0; }
+.tabs-row .tabs { margin: 0; }
+.pager { display: flex; gap: 8px; margin-left: auto; }
+.tri { display: inline-block; width: 0; height: 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+.tri-l { border-right: 9px solid currentColor; }
+.tri-r { border-left: 9px solid currentColor; }
+@media (max-width: 719px) { .pager { width: 100%; margin-left: 0; justify-content: space-between; } }
 .tab .count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px; border-radius: 999px; background: var(--rose); color: var(--white); font-size: 12px; }
 .pausebox { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: #e3f1e3; }
 .pausebox.on { background: #fbe3e6; }

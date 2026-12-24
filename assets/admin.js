@@ -6,7 +6,8 @@
   if (!app) return;
   var t = app.t, h = app.h, clear = app.clear;
   // pending = which button/slot was clicked, so it can show a spinner until the server answers.
-  var st = { data: null, tab: 'slots', busy: false, pending: '', polling: false, filter: 'all', from: '', to: '' };
+  // page: which 3 working days the Slots tab shows (0 = the booking window, -1 older, 1 newer).
+  var st = { data: null, tab: 'slots', page: 0, busy: false, pending: '', polling: false, filter: 'all', from: '', to: '' };
   var detail = null; // the booked / on-hold slot whose details box is open: { date, time, opener }
 
   function $(id) { return document.getElementById(id); }
@@ -18,13 +19,26 @@
     load();
     if (location.hash === '#admin') setTimeout(function () { section().scrollIntoView({ behavior: 'smooth' }); }, 300);
   };
-  app.onSignOut = function () { st.data = null; closeDetail(); section().hidden = true; };
+  app.onSignOut = function () { st.data = null; st.page = 0; closeDetail(); section().hidden = true; };
   app.renderAdmin = render;
 
   function load() {
     st.busy = true; st.pending = ''; render();
-    return app.api('admin', {}, true).then(function (d) { st.busy = false; st.data = d; render(); },
+    return app.api('admin', { page: st.page }, true).then(function (d) { st.busy = false; st.data = d; render(); },
       function (e) { st.busy = false; app.toast(app.errText(e)); render(); });
+  }
+
+  // "Older slots" / "Newer slots": the server sends the slot grid for that page.
+  function goPage(delta, key) {
+    if (st.busy) return;
+    var page = st.page + delta;
+    st.busy = true; st.pending = 'page:' + key; render();
+    app.api('admin', { page: page }, true).then(function (d) {
+      st.busy = false; st.pending = ''; st.page = page; st.data = d; render();
+      // Keep keyboard focus on the pager (on the other button once this end is reached).
+      var b = root() && (root().querySelector('[data-pager="' + key + '"]:not(:disabled)') || root().querySelector('[data-pager]:not(:disabled)'));
+      if (b) b.focus();
+    }, function (e) { st.busy = false; st.pending = ''; app.toast(app.errText(e)); render(); });
   }
 
   // Called every few seconds by app.js while the admin view is on screen. The server answers
@@ -33,9 +47,10 @@
   app.pollAdmin = function () {
     if (!st.data || st.busy || st.polling || section().hidden) return;
     st.polling = true;
-    app.api('admin', { since: st.data.version }, true).then(function (d) {
+    var page = st.page;
+    app.api('admin', { since: st.data.version, page: page }, true).then(function (d) {
       st.polling = false;
-      if (d.unchanged || st.busy || typingInAdmin() || app.isPointerDown()) return;
+      if (d.unchanged || page !== st.page || st.busy || typingInAdmin() || app.isPointerDown()) return;
       st.data = d;
       render();
     }, function () { st.polling = false; });
@@ -49,7 +64,9 @@
     if (st.busy) return;
     if (ask && !window.confirm(ask)) return;
     st.busy = true; st.pending = key || action; render();
-    app.api(action, payload, true).then(function (d) {
+    var body = { page: st.page }; // the answer then carries the slot grid of the page on screen
+    Object.keys(payload || {}).forEach(function (k) { body[k] = payload[k]; });
+    app.api(action, body, true).then(function (d) {
       st.busy = false; st.pending = ''; st.data = d;
       var w = d.warnings || [];
       app.toast(w.length ? w.map(function (c) { return t('aWarn' + c); }).join(' ') : t('aDone'));
@@ -97,7 +114,8 @@
   // ---------- details box for a booked or on-hold slot ----------
   function bookingAt(date, time) {
     var active = ['CONFIRMED', 'PENDING', 'HOLD'];
-    return ((st.data && st.data.bookings) || []).filter(function (b) {
+    // pageBookings: appointments on an older page that are not in the 60-day lists.
+    return ((st.data && st.data.bookings) || []).concat((st.data && st.data.pageBookings) || []).filter(function (b) {
       return b.date === date && b.time === time && active.indexOf(b.status) >= 0;
     })[0] || null;
   }
@@ -167,7 +185,7 @@
       .sort(function (a, b) { return sortByStart(b, a); });
 
     el.appendChild(h('div', { class: 'toolbar' },
-      st.busy ? h('span', { class: 'busybar', role: 'status' }, app.spinner(), st.pending ? t('saving') : t('loading'))
+      st.busy ? h('span', { class: 'busybar', role: 'status' }, app.spinner(), st.pending && st.pending.indexOf('page:') !== 0 ? t('saving') : t('loading'))
         : h('span', { class: 'muted', text: t('aSignedIn', { email: d.me }) }),
       h('span', { class: 'actions' }, btn('btn-light', 'aRefresh', load))));
 
@@ -182,10 +200,11 @@
       { id: 'upcoming', key: 'aTabUpcoming', count: 0 },
       { id: 'history', key: 'aTabHistory', count: 0 }
     ];
-    el.appendChild(h('div', { class: 'tabs', role: 'tablist' }, tabs.map(function (x) {
+    var tabsEl = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(function (x) {
       return h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': String(st.tab === x.id), onclick: function () { st.tab = x.id; render(); } },
         t(x.key), x.count ? h('span', { class: 'count', text: String(x.count) }) : null);
-    })));
+    }));
+    el.appendChild(h('div', { class: 'tabs-row' }, tabsEl, st.tab === 'slots' ? pager(d) : null));
 
     if (st.tab === 'requests') {
       if (!pending.length) el.appendChild(h('p', { class: 'muted', text: t('aNoRequests') }));
@@ -224,20 +243,36 @@
     if (detail) renderDetail();
   }
 
+  // "◀ Older slots" goes back to the first appointment, "Newer slots ▶" up to 8 weeks ahead, 3 working days at a time.
+  function pager(d) {
+    var p = d.pager || {};
+    function pageBtn(delta, key, can) {
+      var mine = isPending('page:' + key);
+      var mark = mine ? app.spinner() : h('span', { class: 'tri tri-' + (delta < 0 ? 'l' : 'r'), 'aria-hidden': 'true' });
+      return h('button', { class: 'btn btn-sm btn-light', type: 'button', 'data-pager': key, disabled: st.busy || !can,
+        'aria-busy': mine ? 'true' : null, onclick: function () { goPage(delta, key); } },
+        delta < 0 ? mark : null, t(key), delta > 0 ? mark : null);
+    }
+    return h('div', { class: 'pager' }, pageBtn(-1, 'aOlderSlots', !!p.hasOlder), pageBtn(1, 'aNewerSlots', !!p.hasNewer));
+  }
+
   function renderSlots(el, d) {
-    el.appendChild(h('p', { class: 'small muted', text: t('aSlotHint') }));
+    var today = d.now.slice(0, 10); // the server's date in India
+    var allPast = d.days.length && d.days[d.days.length - 1].date < today;
+    el.appendChild(h('p', { class: 'small muted', text: t(allPast ? 'aSlotHintPast' : 'aSlotHint') }));
     // In the admin view a "closed" slot is always one an admin closed (a single slot or the whole day).
     var labels = { open: 'lOpen', held: 'lHeld', booked: 'lBooked', closed: 'aBlockedLabel', past: 'lClosed' };
     d.days.forEach(function (day) {
-      var dayKey = 'day:' + day.date;
+      // Past days are history: no closing or opening, but booked slots still open their details.
+      var dayKey = 'day:' + day.date, pastDay = day.date < today;
       el.appendChild(h('div', { class: 'dayhead' },
-        h('b', { text: app.fmtDay(day.date) }),
-        day.closed ? btn('btn-green', 'aDayOpen', function () { act('unblock', { date: day.date }, null, dayKey); }, dayKey)
+        h('b', { text: app.fmtDay(day.date, day.date.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : null) }),
+        pastDay ? null : day.closed ? btn('btn-green', 'aDayOpen', function () { act('unblock', { date: day.date }, null, dayKey); }, dayKey)
           : btn('btn-danger', 'aDayClose', function () { act('block', { date: day.date }, null, dayKey); }, dayKey)));
       el.appendChild(h('div', { class: 'slots' }, day.slots.map(function (s) {
         var key = 'slot:' + day.date + ' ' + s.time, mine = isPending(key) || isPending(dayKey);
         var hasBooking = s.status === 'booked' || s.status === 'held';
-        var clickable = hasBooking || (!day.closed && (s.status === 'open' || s.blocked) && !st.busy);
+        var clickable = hasBooking || (!pastDay && !day.closed && (s.status === 'open' || s.blocked) && !st.busy);
         return h('button', {
           class: 'slot ' + s.status + (s.blocked ? ' blocked' : ''), type: 'button', disabled: !clickable,
           'aria-busy': mine ? 'true' : null, 'aria-haspopup': hasBooking ? 'dialog' : null,
