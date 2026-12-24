@@ -149,6 +149,7 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .timer { font-size: 18px; font-weight: 700; color: var(--rose); }
 .timer.out { color: var(--muted); }
 .utr input { font-size: 20px !important; letter-spacing: 2px; }
+.utr input::placeholder { letter-spacing: normal; font-size: 16px; }
 .done { text-align: center; padding: 10px 0; }
 .done .tick { width: 64px; height: 64px; border-radius: 50%; background: var(--green); color: var(--white); display: grid; place-items: center; margin: 0 auto 10px; font-size: 34px; }
 
@@ -186,6 +187,18 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .modal-head h3 { margin: 0; }
 .modal-x { font: inherit; font-size: 18px; line-height: 1; width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--white); color: var(--ink); cursor: pointer; flex: none; }
 .modal-x:hover { background: var(--cream-2); }
+/* "What is UTR?" help: wide dialog whose title bar (with ✕) stays visible while the pictures scroll */
+.modal-wide { max-width: 980px; padding-top: 0; }
+.modal-wide .modal-head { position: sticky; top: 0; z-index: 1; background: var(--white); padding: 14px 0 10px; margin: 0 0 10px; border-bottom: 1px solid var(--line); align-items: center; }
+.utr-shots { display: grid; grid-template-columns: 1fr; gap: 18px; margin: 14px 0; }
+.utr-shot { margin: 0; }
+.utr-shot figcaption { font-weight: 700; font-size: 15px; color: var(--dark); margin: 0 0 6px; text-align: center; }
+.utr-shot img { display: block; width: 100%; max-width: 330px; height: auto; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; background: #f4f4f4; }
+.utr-notes { font-size: 14px; color: var(--muted); padding-left: 1.2em; }
+.utr-notes li { margin: 0 0 4px; }
+.utr-ok { text-align: center; margin: 6px 0 4px; }
+.utr-what { font-size: inherit; font-weight: 700; }
+@media (min-width: 720px) { .utr-shots { grid-template-columns: repeat(3, 1fr); align-items: start; } }
 
 /* Visit + footer */
 .visit { padding: 30px 0; background: var(--white); border-top: 1px solid var(--line); }

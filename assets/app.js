@@ -438,7 +438,7 @@
       name: f.name, age: Number(f.age), gender: f.gender, mobile: f.mobile, mode: f.mode, reason: f.reason || '',
       consent: true, date: state.slot.date, time: state.slot.time
     }, true).then(function (res) {
-      state.busy = false; state.hold = res; state.slot = null; render();
+      state.busy = false; state.hold = res; state.slot = null; state.utrDraft = ''; render();
       window.scrollTo({ top: $('book').offsetTop - 70, behavior: 'smooth' });
     }, function (e) {
       state.busy = false; state.error = errText(e);
@@ -456,20 +456,28 @@
         h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { copyText(pay.upiId, e.target); } })));
     var left = Date.parse(b.holdExpiresAt) - Date.now();
     var timer = h('p', { class: 'timer' + (left <= 0 ? ' out' : ''), id: 'holdTimer' });
-    var utrIn = h('input', { id: 'in-utr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]{12}', placeholder: '123456789012' });
+    // The typed UTR is kept in state so an error message (which redraws this panel) doesn't wipe it.
+    var utrIn = h('input', { id: 'in-utr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]{12}',
+      placeholder: t('utrPh'), value: state.utrDraft || '' });
     var errP = h('p', { class: 'notice err', role: 'alert', hidden: !state.error, text: state.error });
     var submitBtn = h('button', { class: 'btn btn-rose btn-block', type: 'button', disabled: state.busy, 'aria-busy': state.busy ? 'true' : null },
       state.busy ? spinner() : null, state.busy ? t('utrSending') : t('utrSubmit'));
     submitBtn.addEventListener('click', function () { submitUtr(utrIn.value); });
-    utrIn.addEventListener('input', function () { utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12); });
+    utrIn.addEventListener('input', function () {
+      utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12);
+      state.utrDraft = utrIn.value;
+    });
     var right = h('div', {},
       h('h3', { text: t('payTitle', { fee: pay.fee }) }),
       h('p', { class: 'muted', text: t('payFor', { when: when(b), mode: modeLabel(b.mode) }) }),
       timer,
       h('p', { text: t('payHow', { fee: pay.fee }) }),
-      h('div', { class: 'field utr', id: 'f-utr' }, h('label', { for: 'in-utr', text: t('utrLabel') }), utrIn, h('p', { class: 'small muted', text: t('utrHelp') })),
+      h('div', { class: 'field utr', id: 'f-utr' }, h('label', { for: 'in-utr', text: t('utrLabel') }), utrIn,
+        h('p', { class: 'small muted' }, t('utrHelp') + ' ',
+          h('button', { class: 'linkbtn utr-what', type: 'button', 'aria-haspopup': 'dialog', text: t('utrWhat'),
+            onclick: function (e) { openUtrHelp(e.currentTarget); } }))),
       errP, submitBtn,
-      h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('otherSlot'), onclick: function () { state.hold = null; state.error = ''; render(); loadSlots(); } })));
+      h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('otherSlot'), onclick: function () { state.hold = null; state.error = ''; state.utrDraft = ''; render(); loadSlots(); } })));
     add(box, [qr, right]);
     startTimer(b, timer);
     return box;
@@ -477,6 +485,44 @@
 
   // The timer element is created before it is attached to the page, so keep a reference
   // and stop only once it has been shown and then removed by a later render.
+  // "What is UTR?" help: explanation plus the three edited app screenshots. Closes with ✕, the
+  // button at the bottom, a click outside, or Esc; focus then goes back to the link.
+  var UTR_SHOTS = [
+    { src: 'assets/utr/amazon-pay.webp', w: 720, h: 1222, cap: 'utrCapAmazon' },
+    { src: 'assets/utr/phonepe.webp', w: 720, h: 768, cap: 'utrCapPhonePe' },
+    { src: 'assets/utr/paytm.webp', w: 720, h: 1458, cap: 'utrCapPaytm' }
+  ];
+  function openUtrHelp(opener) {
+    if ($('utrHelp')) return;
+    var closeBtn = h('button', { class: 'modal-x', type: 'button', 'aria-label': t('aClose'), title: t('aClose') }, '✕');
+    var okBtn = h('button', { class: 'btn btn-green btn-sm', type: 'button', text: t('utrGotIt') });
+    var overlay = h('div', { class: 'modal-backdrop', id: 'utrHelp' },
+      h('div', { class: 'modal modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'utrHelpTitle' },
+        h('div', { class: 'modal-head' }, h('h3', { id: 'utrHelpTitle', text: t('utrWhatTitle') }), closeBtn),
+        h('p', { text: t('utrWhat1') }),
+        h('p', { text: t('utrWhat2') }),
+        h('div', { class: 'utr-shots' }, UTR_SHOTS.map(function (s) {
+          return h('figure', { class: 'utr-shot' },
+            h('figcaption', { text: t(s.cap) }),
+            h('img', { src: s.src, width: String(s.w), height: String(s.h), alt: t(s.cap), loading: 'lazy', decoding: 'async' }));
+        })),
+        h('ul', { class: 'utr-notes' }, h('li', { text: t('utrWhat3') }), h('li', { text: t('utrWhat4') }), h('li', { text: t('utrWhat5') })),
+        h('p', { class: 'utr-ok' }, okBtn)));
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
+    function close() {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      var back = opener && opener.isConnected ? opener : document.querySelector('#f-utr .utr-what');
+      if (back) back.focus();
+    }
+    closeBtn.addEventListener('click', close);
+    okBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(overlay);
+    closeBtn.focus();
+  }
+
   function startTimer(b, el) {
     clearInterval(state.timer);
     function tick() {
@@ -509,12 +555,16 @@
   }
   app.copyText = copyText;
 
+  // The made-up UTR shown in the "What is UTR?" pictures (the server refuses it too).
+  var EXAMPLE_UTR = '123456789012';
   function submitUtr(value) {
     var utr = String(value || '').replace(/\D/g, '');
+    state.utrDraft = utr;
     if (!/^\d{12}$/.test(utr)) { state.error = t('utrBad'); markBad('utr', true); render(); return; }
+    if (utr === EXAMPLE_UTR) { state.error = t('eEXAMPLE_UTR'); render(); return; }
     state.busy = true; state.error = ''; render();
     api('utr', { id: state.hold.booking.id, utr: utr }, true).then(function (res) {
-      state.busy = false; state.done = res.booking; state.hold = null; render();
+      state.busy = false; state.done = res.booking; state.hold = null; state.utrDraft = ''; render();
       loadSlots(); if (state.token) api('me', {}, true).then(function (me) { state.me = me; render(); }, function () {});
     }, function (e) {
       state.busy = false; state.error = errText(e);
