@@ -6,24 +6,43 @@
   if (!app) return;
   var t = app.t, h = app.h, clear = app.clear;
   // pending = which button/slot was clicked, so it can show a spinner until the server answers.
-  var st = { data: null, tab: 'requests', busy: false, pending: '', filter: 'all', from: '', to: '' };
+  var st = { data: null, tab: 'requests', busy: false, pending: '', polling: false, filter: 'all', from: '', to: '' };
+  var detail = null; // the booked / on-hold slot whose details box is open: { date, time, opener }
 
   function $(id) { return document.getElementById(id); }
   function section() { return $('admin'); }
   function root() { return $('adminApp'); }
 
   app.startAdmin = function () {
-    section().hidden = false;
+    section().hidden = !!app.state.patientView;
     load();
     if (location.hash === '#admin') setTimeout(function () { section().scrollIntoView({ behavior: 'smooth' }); }, 300);
   };
-  app.onSignOut = function () { st.data = null; section().hidden = true; };
+  app.onSignOut = function () { st.data = null; closeDetail(); section().hidden = true; };
   app.renderAdmin = render;
 
   function load() {
     st.busy = true; st.pending = ''; render();
     return app.api('admin', {}, true).then(function (d) { st.busy = false; st.data = d; render(); },
       function (e) { st.busy = false; app.toast(app.errText(e)); render(); });
+  }
+
+  // Called every few seconds by app.js while the admin view is on screen. The server answers
+  // "unchanged" unless something happened, so this is cheap. Skipped while the admin is typing
+  // in a field or pressing a button, and tried again on the next check.
+  app.pollAdmin = function () {
+    if (!st.data || st.busy || st.polling || section().hidden) return;
+    st.polling = true;
+    app.api('admin', { since: st.data.version }, true).then(function (d) {
+      st.polling = false;
+      if (d.unchanged || st.busy || typingInAdmin() || app.isPointerDown()) return;
+      st.data = d;
+      render();
+    }, function () { st.polling = false; });
+  };
+  function typingInAdmin() {
+    var ae = document.activeElement, el = root();
+    return !!(ae && el && el.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName));
   }
 
   function act(action, payload, ask, key) {
@@ -41,23 +60,30 @@
 
   function genderText(g) { return g === 'female' ? t('gFemale') : g === 'other' ? t('gOther') : g; }
   function sortByStart(a, b) { return (a.date + a.time) < (b.date + b.time) ? -1 : 1; }
+  function stamp(iso) { return iso ? app.fmtClock(iso) + ', ' + app.fmtDay(String(iso).slice(0, 10), { weekday: undefined }) : ''; }
 
-  function card(b, buttons) {
-    var kv = h('dl', { class: 'kv' },
+  // Patient details shared by the cards and the slot details box (full adds who confirmed and the ID).
+  function details(b, full) {
+    return h('dl', { class: 'kv' },
       h('dt', { text: t('aMobile') }), h('dd', {}, h('a', { href: 'tel:+91' + b.mobile, text: b.mobile })),
       h('dt', { text: t('aEmail') }), h('dd', { text: b.email }),
       b.reason ? [h('dt', { text: t('aReason') }), h('dd', { text: b.reason })] : null,
       b.utr ? [h('dt', { text: t('aUtr') }), h('dd', {}, h('span', { class: 'utr-big', text: b.utr }), ' ',
         h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { app.copyText(b.utr, e.target); } }))] : null,
-      h('dt', { text: t('aRequested') }), h('dd', { text: app.fmtClock(b.utrAt || b.createdAt) + ', ' + app.fmtDay(String(b.utrAt || b.createdAt).slice(0, 10), { weekday: undefined }) }),
+      h('dt', { text: t('aRequested') }), h('dd', { text: stamp(b.utrAt || b.createdAt) }),
+      full && b.confirmedBy ? [h('dt', { text: t('aConfirmedBy') }), h('dd', { text: b.confirmedBy + ', ' + stamp(b.confirmedAt) })] : null,
       b.meetLink ? [h('dt', { text: 'Meet' }), h('dd', {}, h('a', { href: b.meetLink, target: '_blank', rel: 'noopener', text: b.meetLink }))] : null,
-      b.notes ? [h('dt', { text: '!' }), h('dd', { text: b.notes })] : null);
+      b.notes ? [h('dt', { text: '!' }), h('dd', { text: b.notes })] : null,
+      full ? [h('dt', { text: t('aBookingId') }), h('dd', { text: b.id })] : null);
+  }
+
+  function card(b, buttons) {
     return h('li', { class: 'item' },
       h('div', { class: 'item-head' },
         h('b', { text: app.when(b) + ' · ' + app.modeLabel(b.mode) }),
         h('span', { class: 'badge s-' + b.status, text: t('s' + b.status) })),
       h('p', { text: b.name + ', ' + b.age + ', ' + genderText(b.gender) }),
-      kv,
+      details(b, false),
       buttons && buttons.length ? h('div', { class: 'actions' }, buttons) : null);
   }
 
@@ -68,6 +94,55 @@
       mine ? app.spinner() : null, mine ? ' ' + t('saving') : t(key));
   }
 
+  // ---------- details box for a booked or on-hold slot ----------
+  function bookingAt(date, time) {
+    var active = ['CONFIRMED', 'PENDING', 'HOLD'];
+    return ((st.data && st.data.bookings) || []).filter(function (b) {
+      return b.date === date && b.time === time && active.indexOf(b.status) >= 0;
+    })[0] || null;
+  }
+  function openDetail(date, time) {
+    detail = { date: date, time: time, opener: document.activeElement };
+    renderDetail();
+  }
+  function closeDetail() {
+    var m = $('slotDetail');
+    if (m) m.remove();
+    document.removeEventListener('keydown', onKey, true);
+    var opener = detail && detail.opener;
+    detail = null;
+    if (opener && opener.isConnected) opener.focus();
+  }
+  function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); closeDetail(); } }
+  function renderDetail() {
+    if (!detail) return;
+    var b = bookingAt(detail.date, detail.time);
+    var old = $('slotDetail');
+    var hadFocus = !!(old && old.contains(document.activeElement));
+    var closeBtn = h('button', { class: 'modal-x', type: 'button', 'aria-label': t('aClose'), title: t('aClose'), onclick: closeDetail }, '✕');
+    var body = b ? h('div', {},
+      h('div', { class: 'item-head' }, h('b', { text: app.modeLabel(b.mode) }), h('span', { class: 'badge s-' + b.status, text: t('s' + b.status) })),
+      b.status === 'HOLD' ? h('p', { class: 'small muted', text: t('aHolding', { time: app.fmtClock(b.holdExpiresAt) }) }) : null,
+      h('p', { text: b.name + ', ' + b.age + ', ' + genderText(b.gender) }),
+      details(b, true),
+      b.meetLink ? h('p', {}, h('a', { class: 'btn btn-green btn-sm', href: b.meetLink, target: '_blank', rel: 'noopener', text: t('aOpenMeet') })) : null)
+      : h('p', { class: 'muted', text: t('aNoBookingHere') });
+    var overlay = h('div', { class: 'modal-backdrop', id: 'slotDetail' },
+      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'slotDetailTitle' },
+        h('div', { class: 'modal-head' }, h('h3', { id: 'slotDetailTitle', text: app.fmtDay(detail.date) + ', ' + app.fmtTime(detail.time) }), closeBtn),
+        body));
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDetail(); }); // click outside closes
+    if (old) {
+      old.replaceWith(overlay);
+      if (hadFocus) closeBtn.focus();
+    } else {
+      document.body.appendChild(overlay);
+      document.addEventListener('keydown', onKey, true);
+      closeBtn.focus();
+    }
+  }
+
+  // ---------- main panel ----------
   function render() {
     var el = root();
     if (!el) return;
@@ -87,7 +162,7 @@
         : h('span', { class: 'muted', text: t('aSignedIn', { email: d.me }) }),
       h('span', { class: 'actions' },
         btn('btn-light', 'aRefresh', load),
-        btn('btn-light', 'aBookAsPatient', function () { app.state.patientView = true; app.render(); $('book').scrollIntoView({ behavior: 'smooth' }); }))));
+        btn('btn-outline btn-caps', 'aPatientView', function () { closeDetail(); app.showPatientView(); }))));
 
     el.appendChild(h('div', { class: 'pausebox' + (d.paused ? ' on' : '') },
       h('b', { text: d.paused ? t('aPausedOn', { by: d.pausedBy }) : t('aPausedOff') }),
@@ -139,6 +214,7 @@
       if (!list.length) el.appendChild(h('p', { class: 'muted', text: t('aNoHistory') }));
       el.appendChild(h('ul', { class: 'list cols' }, list.map(function (b) { return card(b, []); })));
     }
+    if (detail) renderDetail();
   }
 
   function renderSlots(el, d) {
@@ -153,11 +229,15 @@
           : btn('btn-danger', 'aDayClose', function () { act('block', { date: day.date }, null, dayKey); }, dayKey)));
       el.appendChild(h('div', { class: 'slots' }, day.slots.map(function (s) {
         var key = 'slot:' + day.date + ' ' + s.time, mine = isPending(key) || isPending(dayKey);
-        var clickable = !day.closed && (s.status === 'open' || s.blocked) && !st.busy;
+        var hasBooking = s.status === 'booked' || s.status === 'held';
+        var clickable = hasBooking || (!day.closed && (s.status === 'open' || s.blocked) && !st.busy);
         return h('button', {
           class: 'slot ' + s.status + (s.blocked ? ' blocked' : ''), type: 'button', disabled: !clickable,
-          'aria-busy': mine ? 'true' : null,
-          onclick: function () { act(s.blocked ? 'unblock' : 'block', { date: day.date, time: s.time }, null, key); }
+          'aria-busy': mine ? 'true' : null, 'aria-haspopup': hasBooking ? 'dialog' : null,
+          onclick: function () {
+            if (hasBooking) openDetail(day.date, s.time);
+            else act(s.blocked ? 'unblock' : 'block', { date: day.date, time: s.time }, null, key);
+          }
         }, mine ? app.spinner() : null, app.fmtTime(s.time), h('small', { text: mine ? t('saving') : t(labels[s.status]) }));
       })));
     });

@@ -174,6 +174,7 @@
   }
   function onCredential(resp) {
     if (!resp || !resp.credential) return;
+    state.autoReauthTried = false;
     var p = decodeJwt(resp.credential) || {};
     state.token = resp.credential;
     state.tokenExp = (Number(p.exp) || 0) * 1000;
@@ -181,19 +182,37 @@
     saveAuth();
     loadMe();
   }
+  // silent = the sign-in expired or was refused (not the Sign out button): keep Google's automatic
+  // sign-in available and try it once, so an open admin page can carry on.
   function signOut(silent) {
-    if (tokenClient && state.token && !/^eyJ/.test(state.token) && google.accounts.oauth2.revoke) {
+    if (!silent && tokenClient && state.token && !/^eyJ/.test(state.token) && google.accounts.oauth2.revoke) {
       google.accounts.oauth2.revoke(state.token, function () {});
     }
     state.token = null; state.tokenExp = 0; state.user = null; state.me = null; state.hold = null; state.done = null;
     sessionStorage.removeItem('ibhan.auth');
     sessionStorage.removeItem('ibhan.idToken');
-    localStorage.removeItem('ibhan.signedIn');
-    if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    if (!silent) {
+      localStorage.removeItem('ibhan.signedIn');
+      if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    }
     if (app.onSignOut) app.onSignOut();
     render();
+    if (silent && gsiReady && !state.autoReauthTried) {
+      state.autoReauthTried = true;
+      toast(t('eAUTH_INVALID'));
+      try { google.accounts.id.prompt(); } catch (e) { /* the Sign in button is still there */ }
+    }
   }
   app.signOut = signOut;
+
+  // Google sign-ins last about an hour. Five minutes before that, ask Google once for a fresh one
+  // (usually automatic, no clicks), so an admin page left open does not get signed out.
+  function keepSignedIn() {
+    if (!state.token || !gsiReady || state.reauthFor === state.token) return;
+    if (state.tokenExp - Date.now() > 5 * 60000) return;
+    state.reauthFor = state.token;
+    try { google.accounts.id.prompt(); } catch (e) { /* falls back to the expiry message */ }
+  }
 
   function loadMe() {
     render();
@@ -208,18 +227,54 @@
   }
 
   // ---------- slots ----------
+  // Returns true when the slot the visitor had chosen has just been taken or closed.
+  function applySlots(res) {
+    state.slots = res;
+    state.slotsVersion = res.version || '';
+    var days = res.days || [];
+    if (!state.day || !days.some(function (d) { return d.date === state.day; })) state.day = days.length ? days[0].date : null;
+    if (state.slot) {
+      var still = findSlot(state.slot.date, state.slot.time);
+      if (!still || still.status !== 'open') { state.slot = null; return true; }
+    }
+    return false;
+  }
   function loadSlots() {
     state.slotsError = false;
-    return api('slots', {}).then(function (res) {
-      state.slots = res;
-      var days = res.days || [];
-      if (!state.day || !days.some(function (d) { return d.date === state.day; })) state.day = days.length ? days[0].date : null;
-      if (state.slot) {
-        var still = findSlot(state.slot.date, state.slot.time);
-        if (!still || still.status !== 'open') state.slot = null;
+    return api('slots', {}).then(function (res) { applySlots(res); render(); },
+      function () { state.slotsError = true; render(); });
+  }
+
+  // Every few seconds: ask the server whether anything changed (a tiny "unchanged" answer when not).
+  // On a change, only the slot grid is swapped, so a half-filled form keeps its text and focus.
+  var pointerDown = false;
+  app.isPointerDown = function () { return pointerDown; };
+  function pollSlots() {
+    if (state.polling || state.hold || state.done || state.busy || !state.slots || state.slotsError) return;
+    state.polling = true;
+    api('slots', { since: state.slotsVersion }).then(function (res) {
+      state.polling = false;
+      if (res.unchanged || pointerDown) return;          // nothing new, or mid-tap: check again next time
+      var pausedBefore = !!state.slots.paused;
+      var lost = applySlots(res);
+      var old = $('slotsBox');
+      if (!old || pausedBefore !== !!res.paused) { render(); return; }
+      var oldDays = old.querySelector('.days'), scroll = oldDays ? oldDays.scrollLeft : 0;
+      var fresh = renderSlots(canBookNow());
+      old.replaceWith(fresh);
+      var newDays = fresh.querySelector('.days');
+      if (newDays) newDays.scrollLeft = scroll;
+      if (lost) {
+        state.slotLost = true;
+        var sb = $('submitBox');
+        if (sb) sb.replaceWith(renderSubmit());
+        else render();
       }
-      render();
-    }, function () { state.slotsError = true; render(); });
+    }, function () { state.polling = false; });
+  }
+  function canBookNow() {
+    var pending = state.me && (state.me.bookings || []).filter(function (b) { return b.status === 'PENDING'; })[0];
+    return !pending && !!state.slots && !state.slots.paused;
   }
   function findSlot(date, time) {
     var d = ((state.slots && state.slots.days) || []).filter(function (x) { return x.date === date; })[0];
@@ -227,12 +282,28 @@
   }
 
   // ---------- rendering ----------
+  // Admins switch between the admin view (admin section only) and the patient view (booking section only).
+  function showAdminView() {
+    state.patientView = false;
+    render();
+    if (app.renderAdmin) app.renderAdmin();
+    var a = $('admin');
+    if (a) a.scrollIntoView({ behavior: 'smooth' });
+  }
+  app.showPatientView = function () {
+    state.patientView = true;
+    render();
+    $('book').scrollIntoView({ behavior: 'smooth' });
+  };
+
   function render() {
     var root = $('bookingApp');
     if (!root) return;
     updateHeader();
-    if (state.me && state.me.isAdmin && !state.patientView) { root.parentNode.parentNode.hidden = true; return; }
-    root.parentNode.parentNode.hidden = false;
+    var isAdmin = !!(state.me && state.me.isAdmin);
+    if (isAdmin && $('admin')) $('admin').hidden = !!state.patientView;
+    if (isAdmin && !state.patientView) { $('book').hidden = true; return; }
+    $('book').hidden = false;
     clear(root);
     if (!CFG.API_URL || !CFG.CLIENT_ID) { add(root, h('p', { class: 'notice', text: t('notReady') })); return; }
     if (state.slotsError) {
@@ -242,15 +313,16 @@
     }
     if (!state.slots) { add(root, h('p', { class: 'muted', text: t('loading') })); return; }
     if (state.error) add(root, h('p', { class: 'notice err', role: 'alert', text: state.error }));
-    if (state.me && state.me.isAdmin && state.patientView) {
-      add(root, h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('aBackToAdmin'), onclick: function () { state.patientView = false; render(); if (app.renderAdmin) app.renderAdmin(); } })));
+    if (isAdmin && state.patientView) {
+      add(root, h('div', { class: 'viewswitch' },
+        h('button', { class: 'btn btn-sm btn-outline btn-caps', type: 'button', text: t('aAdminView'), onclick: showAdminView })));
     }
     if (state.done) { add(root, renderDone()); add(root, renderMine()); return; }
     if (state.hold) { add(root, renderPay()); return; }
     if (state.slots.paused) add(root, h('p', { class: 'notice', text: t('paused') }));
     var pending = state.me && (state.me.bookings || []).filter(function (b) { return b.status === 'PENDING'; })[0];
     if (pending) add(root, h('p', { class: 'notice', text: t('pendingNote', { when: when(pending) }) }));
-    var canBook = !pending && !state.slots.paused;
+    var canBook = canBookNow();
     add(root, renderSlots(canBook));
     if (canBook && state.token) { add(root, renderForm()); add(root, renderSubmit()); }
     else if (canBook && state.slot) add(root, h('p', { class: 'notice', role: 'status' }, t('signInFirst'), h('br'), h('small', { text: t('signInBrowser') })));
@@ -281,7 +353,7 @@
     add(grid, field('name', 'fName', h('input', { id: 'in-name', type: 'text', autocomplete: 'name', maxlength: '60', value: f.name || '', oninput: bindInput('name') })));
     add(grid, field('age', 'fAge', h('input', { id: 'in-age', type: 'number', inputmode: 'numeric', min: '1', max: '110', value: f.age || '', oninput: bindInput('age') })));
     var g = h('fieldset', { class: 'field span2', id: 'f-gender' }, h('legend', { text: t('fGender') }),
-      choices('gender', [{ value: 'female', key: 'gFemale' }, { value: 'male', key: 'gMale' }, { value: 'other', key: 'gOther' }], f.gender,
+      choices('gender', [{ value: 'female', key: 'gFemale' }, { value: 'male', key: 'gMale' }], f.gender,
         function (v) { f.gender = v; render(); }));
     if (f.gender === 'male') add(g, h('p', { class: 'notice err', role: 'alert', text: t('maleMsg') }));
     add(grid, g);
@@ -295,7 +367,7 @@
   }
 
   function renderSlots(selectable) {
-    var box = h('div', { class: 'step' }, h('h3', { text: t('step3') }), h('p', { class: 'small muted', text: t('slotRule') }));
+    var box = h('div', { class: 'step', id: 'slotsBox' }, h('h3', { text: t('step3') }), h('p', { class: 'small muted', text: t('slotRule') }));
     var days = state.slots.days || [];
     if (!days.length) { add(box, h('p', { class: 'notice', text: t('noDays') })); return box; }
     add(box, h('div', { class: 'days', role: 'group' }, days.map(function (d) {
@@ -314,7 +386,7 @@
         onclick: function () {
           // Open Google sign-in straight away (must run inside the tap, or browsers block the window).
           if (!state.token) openSignIn();
-          state.slot = { date: day.date, time: s.time }; state.error = ''; render();
+          state.slot = { date: day.date, time: s.time }; state.error = ''; state.slotLost = false; render();
         }
       }, fmtTime(s.time), h('small', { text: t(labels[s.status]) }));
     })));
@@ -329,7 +401,7 @@
     if (!f.name || f.name.trim().length < 2) bad.push('name');
     var age = Number(f.age);
     if (!(age >= 1 && age <= 110) || Math.floor(age) !== age) bad.push('age');
-    if (['female', 'other'].indexOf(f.gender) < 0) bad.push('gender');
+    if (f.gender !== 'female') bad.push('gender');
     var m = String(f.mobile || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
     if (!/^[6-9]\d{9}$/.test(m)) bad.push('mobile');
     if (!state.slot) bad.push('slot');
@@ -339,7 +411,8 @@
 
   function renderSubmit() {
     var f = state.form;
-    var box = h('div', { class: 'step' });
+    var box = h('div', { class: 'step', id: 'submitBox' });
+    if (state.slotLost && !state.slot) add(box, h('p', { class: 'notice err', role: 'alert', text: t('eSLOT_TAKEN') }));
     add(box, h('label', { class: 'consent', id: 'f-consent' },
       h('input', { type: 'checkbox', checked: !!f.consent, onchange: function (e) { f.consent = e.target.checked; render(); } }),
       h('span', {}, t('consent') + ' ', h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: '(' + t('consentLink') + ')' }))));
@@ -493,8 +566,22 @@
         if (window.google && google.accounts && google.accounts.id) initGsi();
         else if (tries++ < 50) setTimeout(waitGsi, 200);
       })();
-      setInterval(function () { if (!state.hold && !document.hidden) loadSlots(); }, 60000);
+      document.addEventListener('pointerdown', function () { pointerDown = true; }, true);
+      ['pointerup', 'pointercancel'].forEach(function (ev) {
+        document.addEventListener(ev, function () { setTimeout(function () { pointerDown = false; }, 50); }, true);
+      });
+      setInterval(tick, POLL_MS);
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
     }
+  }
+
+  // Live updates: every POLL_MS while the page is on screen (paused in background tabs).
+  var POLL_MS = 5000;
+  function tick() {
+    if (document.hidden) return;
+    keepSignedIn();
+    if (state.me && state.me.isAdmin && !state.patientView) { if (app.pollAdmin) app.pollAdmin(); }
+    else pollSlots();
   }
   app.loadSlots = loadSlots;
   app.loadMe = loadMe;
