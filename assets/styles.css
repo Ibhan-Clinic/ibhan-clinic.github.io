@@ -34,6 +34,8 @@ h3 { font-size: 18px; color: var(--dark); margin-top: 18px; }
 .chip { font: inherit; font-size: 14px; border-radius: 999px; padding: 6px 14px; border: 1.5px solid var(--gold); background: transparent; color: var(--cream); cursor: pointer; }
 .chip:hover { background: rgba(207, 162, 58, .15); }
 .chip-ghost { border-color: rgba(251, 247, 238, .5); }
+.top-actions { align-items: center; }
+.gsi-top { display: flex; align-items: center; min-height: 32px; }
 
 /* Buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-weight: 700; font-size: 16px; padding: 12px 20px; border-radius: 12px; border: 2px solid transparent; cursor: pointer; text-decoration: none; text-align: center; }

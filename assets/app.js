@@ -110,7 +110,7 @@
     } catch (e) { return null; }
   }
   function tokenValid(tok) { var p = tok && decodeJwt(tok); return !!(p && p.exp * 1000 > Date.now() + 60000); }
-  var gsiReady = false;
+  var gsiReady = false, gsiLang = null;
   function initGsi() {
     if (gsiReady || !CFG.CLIENT_ID || !window.google || !google.accounts || !google.accounts.id) return;
     google.accounts.id.initialize({
@@ -119,13 +119,26 @@
     });
     gsiReady = true;
     renderSignInButton();
+    updateHeader();
     if (!state.token && localStorage.getItem('ibhan.signedIn') === '1') google.accounts.id.prompt();
   }
+  // The sign-in button lives in the top bar and is drawn once per language with a fixed width,
+  // so it never jumps in size (redrawing it on every page update made it expand and shrink).
   function renderSignInButton() {
-    var el = $('gsiButton');
-    if (!el || !gsiReady) return;
+    var el = $('gsiTop');
+    if (!el || !gsiReady || (gsiLang === state.lang && el.firstChild)) return;
+    gsiLang = state.lang;
     clear(el);
-    google.accounts.id.renderButton(el, { type: 'standard', theme: 'filled_blue', size: 'large', text: 'continue_with', shape: 'pill', locale: state.lang === 'hi' ? 'hi' : 'en' });
+    google.accounts.id.renderButton(el, {
+      type: 'standard', theme: 'outline', size: 'medium', text: 'signin', shape: 'pill', logo_alignment: 'left',
+      width: window.innerWidth < 520 ? 132 : 170, locale: state.lang === 'hi' ? 'hi' : 'en'
+    });
+  }
+  function updateHeader() {
+    var signedIn = !!state.token;
+    $('gsiTop').hidden = signedIn || !gsiReady;
+    $('topSignOut').hidden = !signedIn;
+    $('topSignOut').title = signedIn && state.user ? state.user.email || '' : '';
   }
   function onCredential(resp) {
     if (!resp || !resp.credential) return;
@@ -141,15 +154,12 @@
     sessionStorage.removeItem('ibhan.idToken');
     localStorage.removeItem('ibhan.signedIn');
     if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
-    $('topSignOut').hidden = true;
     if (app.onSignOut) app.onSignOut();
     render();
-    if (!silent) renderSignInButton();
   }
   app.signOut = signOut;
 
   function loadMe() {
-    $('topSignOut').hidden = !state.token;
     render();
     return api('me', {}, true).then(function (me) {
       state.me = me;
@@ -183,6 +193,7 @@
   function render() {
     var root = $('bookingApp');
     if (!root) return;
+    updateHeader();
     if (state.me && state.me.isAdmin && !state.patientView) { root.parentNode.parentNode.hidden = true; return; }
     root.parentNode.parentNode.hidden = false;
     clear(root);
@@ -200,28 +211,15 @@
     if (state.done) { add(root, renderDone()); add(root, renderMine()); return; }
     if (state.hold) { add(root, renderPay()); return; }
     if (state.slots.paused) add(root, h('p', { class: 'notice', text: t('paused') }));
-    add(root, renderSignInStep());
     var pending = state.me && (state.me.bookings || []).filter(function (b) { return b.status === 'PENDING'; })[0];
     if (pending) add(root, h('p', { class: 'notice', text: t('pendingNote', { when: when(pending) }) }));
-    else if (state.token && !state.slots.paused) add(root, renderForm());
-    add(root, renderSlots(!pending && !!state.token && !state.slots.paused));
-    if (state.token && !pending && !state.slots.paused) add(root, renderSubmit());
+    var canBook = !pending && !state.slots.paused;
+    add(root, renderSlots(canBook));
+    if (canBook && state.token) { add(root, renderForm()); add(root, renderSubmit()); }
+    else if (canBook && state.slot) add(root, h('p', { class: 'notice', role: 'status' }, t('signInFirst'), h('br'), h('small', { text: t('signInBrowser') })));
     add(root, renderMine());
   }
   app.render = render;
-
-  function renderSignInStep() {
-    var box = h('div', { class: 'step' }, h('h3', { text: t('step1') }));
-    if (state.token && state.user) {
-      add(box, h('div', { class: 'who' },
-        h('span', { text: t('signedInAs', { email: state.user.email || '' }) }),
-        h('button', { class: 'linkbtn', type: 'button', text: t('signOut'), onclick: function () { signOut(); } })));
-    } else {
-      add(box, h('p', { class: 'muted', text: t('signInWhy') }), h('div', { id: 'gsiButton' }), h('p', { class: 'small muted', text: t('signInBrowser') }));
-      setTimeout(renderSignInButton, 0);
-    }
-    return box;
-  }
 
   function field(name, labelKey, input) {
     return h('div', { class: 'field', id: 'f-' + name }, h('label', { for: 'in-' + name, text: t(labelKey) }), input);
@@ -240,7 +238,8 @@
 
   function renderForm() {
     var f = state.form;
-    var box = h('div', { class: 'step' }, h('h3', { text: t('step2') }));
+    var box = h('div', { class: 'step' }, h('h3', { text: t('step2') }),
+      h('p', { class: 'small muted', text: t('updatesTo', { email: (state.user && state.user.email) || '' }) }));
     var grid = h('div', { class: 'grid2' });
     add(grid, field('name', 'fName', h('input', { id: 'in-name', type: 'text', autocomplete: 'name', maxlength: '60', value: f.name || '', oninput: bindInput('name') })));
     add(grid, field('age', 'fAge', h('input', { id: 'in-age', type: 'number', inputmode: 'numeric', min: '1', max: '110', value: f.age || '', oninput: bindInput('age') })));
@@ -275,7 +274,10 @@
       return h('button', {
         class: 'slot ' + s.status, type: 'button', disabled: s.status !== 'open' || !selectable,
         'aria-pressed': String(!!chosen), 'aria-label': fmtTime(s.time) + ', ' + t(labels[s.status]),
-        onclick: function () { state.slot = { date: day.date, time: s.time }; state.error = ''; render(); }
+        onclick: function () {
+          state.slot = { date: day.date, time: s.time }; state.error = ''; render();
+          if (!state.token && gsiReady) google.accounts.id.prompt();
+        }
       }, fmtTime(s.time), h('small', { text: t(labels[s.status]) }));
     })));
     add(box, h('p', { class: 'legend' },
