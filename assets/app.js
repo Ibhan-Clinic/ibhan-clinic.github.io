@@ -34,10 +34,13 @@
     for (var i = 2; i < arguments.length; i++) add(el, arguments[i]);
     return el;
   }
-  function add(el, c) {
+  function addOne(el, c) {
     if (c == null || c === false) return;
-    if (Array.isArray(c)) { c.forEach(function (x) { add(el, x); }); return; }
+    if (Array.isArray(c)) { c.forEach(function (x) { addOne(el, x); }); return; }
     el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+  }
+  function add(el) {
+    for (var i = 1; i < arguments.length; i++) addOne(el, arguments[i]);
   }
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
   function dateObj(ymd) { return new Date(ymd + 'T12:00:00+05:30'); }
