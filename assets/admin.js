@@ -13,6 +13,9 @@
   var rx = null;
   var rxSentFor = ''; // booking that just got its prescription (shows the success line)
   var RX_MAX = 5 * 1024 * 1024;
+  // "Ask extra payment" form open in the details box: { id: bookingId, amount, reason, error }
+  var xForm = null;
+  var XBADGE = { REQUESTED: 's-HOLD', CHECKING: 's-PENDING', PAID: 's-CONFIRMED' };
 
   function $(id) { return document.getElementById(id); }
   function section() { return $('admin'); }
@@ -49,7 +52,7 @@
   // "unchanged" unless something happened, so this is cheap. Skipped while the admin is typing
   // in a field or pressing a button, and tried again on the next check.
   app.pollAdmin = function () {
-    if (!st.data || st.busy || st.polling || rx || section().hidden) return;
+    if (!st.data || st.busy || st.polling || rx || xForm || section().hidden) return;
     st.polling = true;
     var page = st.page;
     app.api('admin', { since: st.data.version, page: page }, true).then(function (d) {
@@ -60,11 +63,13 @@
     }, function () { st.polling = false; });
   };
   function typingInAdmin() {
-    var ae = document.activeElement, el = root();
-    return !!(ae && el && el.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName));
+    var ae = document.activeElement, el = root(), dlg = $('slotDetail');
+    if (!ae || !/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return false;
+    return !!((el && el.contains(ae)) || (dlg && dlg.contains(ae)));
   }
 
-  function act(action, payload, ask, key) {
+  // opts: { ok: message shown instead of "Done.", done: function run after success }
+  function act(action, payload, ask, key, opts) {
     if (st.busy) return;
     if (ask && !window.confirm(ask)) return;
     st.busy = true; st.pending = key || action; render();
@@ -73,7 +78,8 @@
     app.api(action, body, true).then(function (d) {
       st.busy = false; st.pending = ''; st.data = d;
       var w = d.warnings || [];
-      app.toast(w.length ? w.map(function (c) { return t('aWarn' + c); }).join(' ') : t('aDone'));
+      app.toast(w.length ? w.map(function (c) { return t('aWarn' + c); }).join(' ') : (opts && opts.ok) || t('aDone'));
+      if (opts && opts.done) opts.done(d);
       render(); app.loadSlots();
     }, function (e) { st.busy = false; st.pending = ''; app.toast(app.errText(e)); load(); });
   }
@@ -110,10 +116,10 @@
   }
 
   // pendingKey: when this button's action is running, it shows a spinner and "Saving…".
-  function btn(cls, key, onclick, pendingKey) {
+  function btn(cls, key, onclick, pendingKey, label) {
     var mine = pendingKey && isPending(pendingKey);
     return h('button', { class: 'btn btn-sm ' + cls, type: 'button', disabled: st.busy, 'aria-busy': mine ? 'true' : null, onclick: onclick },
-      mine ? app.spinner() : null, mine ? ' ' + t('saving') : t(key));
+      mine ? app.spinner() : null, mine ? ' ' + t('saving') : label || t(key));
   }
 
   // ---------- details box for a booked or on-hold slot ----------
@@ -131,7 +137,7 @@
   function closeDetail() {
     var m = $('slotDetail');
     if (m) m.remove();
-    rx = null; rxSentFor = '';
+    rx = null; rxSentFor = ''; xForm = null;
     document.removeEventListener('keydown', onKey, true);
     var opener = detail && detail.opener;
     detail = null;
@@ -150,7 +156,8 @@
       h('p', { text: b.name + ', ' + b.age + ', ' + genderText(b.gender) }),
       details(b, true),
       detailActions(b),
-      rxPanel(b))
+      rxPanel(b),
+      extraPanel(b))
       : h('p', { class: 'muted', text: t('aNoBookingHere') });
     var overlay = h('div', { class: 'modal-backdrop', id: 'slotDetail' },
       h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'slotDetailTitle' },
@@ -175,8 +182,79 @@
     if (b.status === 'CONFIRMED') {
       if (b.rxLink) acts.push(h('a', { class: 'btn btn-outline btn-sm', href: b.rxLink, target: '_blank', rel: 'noopener', text: t('aRxView') }));
       if (!rx || rx.id !== b.id) acts.push(rxPicker(b));
+      if (!openExtraFor(b.id) && !(xForm && xForm.id === b.id)) {
+        acts.push(h('button', { class: 'btn btn-sm btn-outline', type: 'button', disabled: st.busy, text: t('aXAskBtn'), onclick: function () {
+          xForm = { id: b.id, amount: '', reason: '', error: '' };
+          renderDetail();
+          var a = $('x-amount');
+          if (a) { a.focus(); a.scrollIntoView({ block: 'nearest' }); }
+        } }));
+      }
     }
     return acts.length ? h('div', { class: 'actions' }, acts) : null;
+  }
+
+  // ---------- extra payments ----------
+  function extrasOf(bookingId) {
+    return ((st.data && st.data.extras) || []).filter(function (x) { return x.bookingId === bookingId; })
+      .sort(function (a, b) { return a.requestedAt < b.requestedAt ? 1 : -1; });
+  }
+  function isOpenX(x) { return x.status === 'REQUESTED' || x.status === 'CHECKING'; }
+  function openExtraFor(bookingId) { return extrasOf(bookingId).filter(isOpenX)[0] || null; }
+  function extraStatusText(x) {
+    return x.status === 'PAID' ? t('aXStPAID', { amount: x.amount, time: stamp(x.paidAt) })
+      : x.status === 'CHECKING' ? t('aXStCHECKING', { amount: x.amount, utr: x.utr, time: stamp(x.utrAt) })
+        : t('aXStREQUESTED', { amount: x.amount, time: stamp(x.requestedAt) });
+  }
+  // One extra payment: amount, reason, where it stands, and while it is open "Confirm ₹X received"
+  // (with an optional UTR box when the patient has not sent one). card: shown in the Requests tab.
+  function extraItem(x, card) {
+    var key = 'xpaid:' + x.id;
+    var utrIn = x.status === 'REQUESTED' ? h('input', { class: 'x-utr', type: 'text', inputmode: 'numeric', maxlength: '12', pattern: '[0-9]*',
+      placeholder: t('aXUtrOptional'), 'aria-label': t('aXUtrOptional'),
+      oninput: function (e) { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 12); } }) : null;
+    return h('li', { class: card ? 'item' : 'x-item' },
+      h('div', { class: 'item-head' },
+        h('b', { text: '₹' + x.amount + (card ? ' · ' + x.name : ' · ' + x.reason) }),
+        h('span', { class: 'badge ' + XBADGE[x.status], text: t('xs' + x.status) })),
+      card ? h('p', { text: x.reason }) : null,
+      card && x.date ? h('p', { class: 'small muted', text: t('aXForBooking', { when: app.when(x) + ' · ' + app.modeLabel(x.mode) }) }) : null,
+      h('p', { class: 'small muted', text: extraStatusText(x) }),
+      isOpenX(x) ? h('div', { class: 'actions' }, utrIn,
+        btn('btn-green', null, function () {
+          act('extraPaid', { id: x.id, utr: utrIn ? utrIn.value : '' }, t('aXConfirmAsk', { amount: x.amount, name: x.name }), key,
+            { ok: t('aXPaidDone', { amount: x.amount, name: x.name }) });
+        }, key, t('aXConfirmBtn', { amount: x.amount }))) : null);
+  }
+  function extraPanel(b) {
+    var list = extrasOf(b.id), form = xForm && xForm.id === b.id;
+    if (!list.length && !form) return null;
+    return h('div', { class: 'x-box' },
+      h('h4', { text: t('aXLabel') }),
+      list.length ? h('ul', { class: 'x-list' }, list.map(function (x) { return extraItem(x, false); })) : null,
+      form ? extraForm(b) : null);
+  }
+  function extraForm(b) {
+    var key = 'xask:' + b.id;
+    var amountIn = h('input', { id: 'x-amount', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '5', autocomplete: 'off', value: xForm.amount,
+      oninput: function (e) { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); xForm.amount = e.target.value; } });
+    var reasonIn = h('textarea', { id: 'x-reason', maxlength: '200', placeholder: t('aXReasonPh'),
+      oninput: function (e) { xForm.reason = e.target.value; } }, xForm.reason);
+    return h('div', { class: 'x-form' },
+      h('h4', { text: t('aXFormTitle') }),
+      h('div', { class: 'field' }, h('label', { for: 'x-amount', text: t('aXAmount') }), amountIn),
+      h('div', { class: 'field' }, h('label', { for: 'x-reason', text: t('aXReason') }), reasonIn),
+      xForm.error ? h('p', { class: 'notice err', role: 'alert', text: xForm.error }) : null,
+      h('div', { class: 'actions' },
+        btn('btn-rose', 'aXSend', function () {
+          var amount = Number(xForm.amount), reason = String(xForm.reason || '').trim();
+          xForm.error = !(amount >= 1 && amount <= 20000) ? t('aXBadAmount') : reason.length < 2 ? t('aXBadReason') : '';
+          if (xForm.error) { renderDetail(); return; }
+          act('extraAsk', { id: b.id, amount: amount, reason: reason }, t('aXAskConfirm', { amount: amount, name: b.name }), key,
+            { ok: t('aXSent', { amount: amount, email: b.email }), done: function () { xForm = null; } });
+        }, key),
+        h('button', { class: 'btn btn-light btn-sm', type: 'button', disabled: st.busy, text: t('aXCancel'),
+          onclick: function () { xForm = null; renderDetail(); } })));
   }
 
   // On a phone the file chooser offers the camera, the gallery, files and Drive.
@@ -315,9 +393,15 @@
       d.paused ? btn('btn-green', 'aResume', function () { act('pause', { paused: false }, null, 'pause'); }, 'pause')
         : btn('btn-danger', 'aPause', function () { act('pause', { paused: true }, t('aPauseAsk'), 'pause'); }, 'pause')));
 
+    // Extra payments still open: the ones with a patient's UTR to check first, then those waiting for payment.
+    var openX = (d.extras || []).filter(isOpenX).sort(function (a, b) {
+      if (a.status !== b.status) return a.status === 'CHECKING' ? -1 : 1;
+      return a.requestedAt < b.requestedAt ? -1 : 1;
+    });
+    var toCheck = openX.filter(function (x) { return x.status === 'CHECKING'; }).length;
     var tabs = [
       { id: 'slots', key: 'aTabSlots', count: 0 },
-      { id: 'requests', key: 'aTabRequests', count: pending.length },
+      { id: 'requests', key: 'aTabRequests', count: pending.length + toCheck },
       { id: 'upcoming', key: 'aTabUpcoming', count: 0 },
       { id: 'history', key: 'aTabHistory', count: 0 }
     ];
@@ -328,7 +412,7 @@
     el.appendChild(h('div', { class: 'tabs-row' }, tabsEl, st.tab === 'slots' ? pager(d) : null));
 
     if (st.tab === 'requests') {
-      if (!pending.length) el.appendChild(h('p', { class: 'muted', text: t('aNoRequests') }));
+      if (!pending.length && !openX.length) el.appendChild(h('p', { class: 'muted', text: t('aNoRequests') }));
       el.appendChild(h('ul', { class: 'list cols' }, pending.map(function (b) {
         var vars = { name: b.name, fee: fee, utr: b.utr };
         return card(b, [
@@ -336,6 +420,10 @@
           btn('btn-danger', 'aRelease', function () { act('release', { id: b.id }, t('aReleaseAsk', vars), 'release:' + b.id); }, 'release:' + b.id)
         ]);
       })));
+      if (openX.length) {
+        el.appendChild(h('h3', { text: t('aXRequestsTitle') }));
+        el.appendChild(h('ul', { class: 'list cols' }, openX.map(function (x) { return extraItem(x, true); })));
+      }
       if (holding.length) {
         el.appendChild(h('h3', { text: t('sHOLD') }));
         el.appendChild(h('ul', { class: 'list cols' }, holding.map(function (b) {

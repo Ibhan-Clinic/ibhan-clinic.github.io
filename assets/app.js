@@ -303,10 +303,82 @@
     $('book').scrollIntoView({ behavior: 'smooth' });
   };
 
+  // ---------- extra payment (band at the very top of the page while one is open) ----------
+  function openExtras() {
+    return ((state.token && state.me && state.me.extras) || []).filter(function (x) { return x.status === 'REQUESTED' || x.status === 'CHECKING'; });
+  }
+  function renderBand() {
+    var band = $('extraBand');
+    if (!band) return;
+    var open = openExtras();
+    band.hidden = !open.length;
+    clear(band);
+    open.forEach(function (x) {
+      add(band, h('div', { class: 'wrap xband-in' }, x.status === 'REQUESTED' ? [
+        h('div', { class: 'xband-text' },
+          h('p', { class: 'xband-title', text: t('xBandTitle', { amount: x.amount }) }),
+          h('p', { class: 'xband-for', text: t('xBandFor', { reason: x.reason }) })),
+        h('button', { class: 'btn btn-rose', type: 'button', text: t('xBandBtn'), onclick: function (e) { openExtraPay(x, e.currentTarget); } })
+      ] : h('p', { class: 'xband-title xband-wait', role: 'status', text: t('xBandChecking', { amount: x.amount, utr: x.utr }) })));
+    });
+  }
+  // QR, UPI ID and the UTR box for an extra payment. The clinic still confirms the money arrived.
+  function openExtraPay(x, opener) {
+    if ($('extraPay')) return;
+    var pay = (state.me && state.me.payment) || (state.slots && state.slots.payment) || { upiId: '' };
+    var closeBtn = h('button', { class: 'modal-x', type: 'button', 'aria-label': t('aClose'), title: t('aClose') }, '✕');
+    var utrIn = h('input', { id: 'in-xutr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]*',
+      enterkeyhint: 'done', placeholder: t('utrPh') });
+    var errP = h('p', { class: 'notice err', role: 'alert', hidden: true });
+    var send = h('button', { class: 'btn btn-rose btn-block', type: 'button', text: t('utrSubmit') });
+    utrIn.addEventListener('input', function () { utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12); errP.hidden = true; });
+    var overlay = h('div', { class: 'modal-backdrop', id: 'extraPay' },
+      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'extraPayTitle' },
+        h('div', { class: 'modal-head' }, h('h3', { id: 'extraPayTitle', class: 'pay-title', text: t('payTitle', { fee: x.amount }) }), closeBtn),
+        h('p', { class: 'muted', text: t('xBandFor', { reason: x.reason }) }),
+        h('div', { class: 'pay-qr' },
+          h('img', { src: 'assets/upi-qr.png', alt: t('qrAlt'), width: '240', height: '240' }),
+          h('div', { class: 'upi' }, h('span', { text: t('upiId') + ':' }), h('code', { text: pay.upiId }),
+            h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { copyText(pay.upiId, e.target); } }))),
+        h('p', { text: t('payHow', { fee: x.amount }) }),
+        h('div', { class: 'field utr', id: 'f-xutr' }, h('label', { for: 'in-xutr', text: t('utrLabel') }), utrIn,
+          h('p', { class: 'small muted' }, t('utrHelp') + ' ',
+            h('button', { class: 'linkbtn utr-what', type: 'button', 'aria-haspopup': 'dialog', text: t('utrWhat'),
+              onclick: function (e) { openUtrHelp(e.currentTarget); } }))),
+        errP, send));
+    // Esc closes the "What is UTR?" box first when it is open on top of this one.
+    function onKey(e) { if (e.key === 'Escape' && !$('utrHelp')) { e.preventDefault(); close(); } }
+    function close() {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      if (opener && opener.isConnected) opener.focus();
+    }
+    function fail(msg) { errP.textContent = msg; errP.hidden = false; }
+    send.addEventListener('click', function () {
+      var utr = utrIn.value.replace(/\D/g, '');
+      if (!/^\d{12}$/.test(utr)) { fail(t('utrBad')); utrIn.focus(); return; }
+      if (utr === EXAMPLE_UTR) { fail(t('eEXAMPLE_UTR')); utrIn.focus(); return; }
+      send.disabled = true; clear(send); add(send, [spinner(), t('utrSending')]);
+      api('extraUtr', { id: x.id, utr: utr }, true).then(function (res) {
+        if (state.me) state.me.extras = res.extras;
+        close(); toast(t('xSent')); render();
+      }, function (e) {
+        send.disabled = false; clear(send); add(send, t('utrSubmit'));
+        fail(e.code === 'UTR_USED' ? t('xUtrUsed') : errText(e));
+      });
+    });
+    closeBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(overlay);
+    closeBtn.focus();
+  }
+
   function render() {
     var root = $('bookingApp');
     if (!root) return;
     updateHeader();
+    renderBand();
     var isAdmin = !!(state.me && state.me.isAdmin);
     if (isAdmin && $('admin')) $('admin').hidden = !!state.patientView;
     // "ADMIN VIEW" sits next to the "Book an appointment" heading while an admin is in patient view.
