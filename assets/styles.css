@@ -126,6 +126,11 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .choice span { display: inline-block; padding: 9px 14px; border: 1.5px solid #cfc6ad; border-radius: 999px; cursor: pointer; background: var(--white); }
 .choice input:checked + span { background: var(--green); border-color: var(--green); color: var(--white); font-weight: 700; }
 .choice input:focus-visible + span { outline: 3px solid rgba(43, 104, 43, .35); }
+/* "At the clinic" and "Online video call" side by side. Below 360 px the pills get narrower; if they still
+   don't fit, the second one goes under the first rather than squeezing its text onto two lines. */
+#f-mode .choice span { white-space: nowrap; }
+@media (max-width: 359px) { #f-mode .choice span { padding: 9px 10px; } }
+#bookTitle:focus:not(:focus-visible) { outline: none; }
 .consent { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; }
 .consent input { width: 20px; height: 20px; margin-top: 3px; flex: none; }
 
@@ -155,8 +160,25 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .pay { display: grid; gap: 16px; }
 .pay-qr { text-align: center; }
 .pay-qr img { width: 240px; max-width: 100%; border: 6px solid var(--white); outline: 2px solid var(--line); border-radius: 12px; }
-.upi { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
+.upi { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; }
 .upi code { font-size: 17px; font-weight: 700; background: var(--cream-2); padding: 6px 10px; border-radius: 8px; word-break: break-all; }
+/* Copy icon (two overlapping squares) next to the UPI ID; a tick for 2 s after copying. */
+.copy-btn { flex: none; display: inline-grid; place-items: center; width: 32px; height: 36px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink); cursor: pointer; font: inherit; }
+.copy-btn:hover { background: var(--cream-2); }
+.copy-btn:focus-visible { outline: 3px solid rgba(43, 104, 43, .35); }
+.copy-ico { position: relative; width: 20px; height: 20px; }
+.copy-ico::before, .copy-ico::after { content: ''; position: absolute; width: 13px; height: 13px; border: 2px solid currentColor; border-radius: 3px; }
+.copy-ico::before { left: 0; top: 0; }
+.copy-ico::after { right: 0; bottom: 0; background: var(--white); }
+.copy-btn.done .copy-ico { display: none; }
+.copy-btn.done::after { content: '✓'; color: var(--green); font-size: 22px; font-weight: 800; line-height: 1; }
+/* Phones: "UPI ID:", the ID and the copy icon on one line (a little smaller so they fit at 360 px). */
+@media (max-width: 380px) { .upi code { font-size: 16px; padding: 6px 8px; } }
+.pay-head .pay-for { margin: 0 0 10px; }
+.pay-head .timer { margin: 0; }
+.pay-rest { display: grid; gap: 16px; }
+.pay-rest > * { margin: 0; }
 .pay-title { font-size: 30px; font-weight: 800; margin: 0 0 6px; }
 .timer { font-size: 18px; font-weight: 700; color: var(--rose); }
 .pay-note { grid-column: 1 / -1; margin: 0; font-weight: 700; }
@@ -278,7 +300,10 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
   .grid2 { grid-template-columns: 1fr 1fr; }
   .grid2 .span2 { grid-column: span 2; }
   .slots { grid-template-columns: repeat(6, 1fr); }
-  .pay { grid-template-columns: 280px 1fr; align-items: start; }
+  .pay { grid-template-columns: 320px 1fr; align-items: start; }
+  .pay-qr { grid-column: 1; grid-row: 2 / span 2; }
+  .pay-head { grid-column: 2; grid-row: 2; }
+  .pay-rest { grid-column: 2; grid-row: 3; }
   .visit-in { grid-template-columns: 1fr 1fr; }
   .list.cols { grid-template-columns: 1fr 1fr; }
 }

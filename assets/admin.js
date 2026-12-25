@@ -38,17 +38,30 @@
   }
 
   // "Older slots" / "Newer slots": the server sends the slot grid for that page.
-  function goPage(delta, key) {
-    if (st.busy) return;
+  // quiet: leave the keyboard focus where it is (the hero button, which also scrolls the page itself).
+  // Returns a promise that resolves to true once the page is drawn (null when another action is running).
+  function goPage(delta, key, quiet) {
+    if (st.busy) return null;
     var page = st.page + delta;
     st.busy = true; st.pending = 'page:' + key; render();
-    app.api('admin', { page: page }, true).then(function (d) {
+    return app.api('admin', { page: page }, true).then(function (d) {
       st.busy = false; st.pending = ''; st.page = page; st.data = d; render();
+      if (quiet) return true;
       // Keep keyboard focus on the pager (on the other button once this end is reached).
       var b = root() && (root().querySelector('[data-pager="' + key + '"]:not(:disabled)') || root().querySelector('[data-pager]:not(:disabled)'));
       if (b) b.focus();
-    }, function (e) { st.busy = false; st.pending = ''; app.toast(app.errText(e)); render(); });
+      return true;
+    }, function (e) { st.busy = false; st.pending = ''; app.toast(app.errText(e)); render(); return false; });
   }
+  // Hero button "Check today's slots": the Slots tab on the booking window (today and the next 2 working
+  // days). Resolves to true when that page had to be fetched first.
+  app.showTodaySlots = function () {
+    st.tab = 'slots';
+    var fetching = st.page !== 0 ? goPage(-st.page, 'aToday', true) : null;
+    if (fetching) return fetching;
+    render();
+    return Promise.resolve(false);
+  };
 
   // Called every few seconds by app.js while the admin view is on screen. The server answers
   // "unchanged" unless something happened, so this is cheap. Skipped while the admin is typing

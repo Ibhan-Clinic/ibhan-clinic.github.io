@@ -191,7 +191,7 @@
     if (!silent && tokenClient && state.token && !/^eyJ/.test(state.token) && google.accounts.oauth2.revoke) {
       google.accounts.oauth2.revoke(state.token, function () {});
     }
-    state.token = null; state.tokenExp = 0; state.user = null; state.me = null; state.hold = null; state.done = null;
+    state.token = null; state.tokenExp = 0; state.user = null; state.me = null; state.hold = null; state.done = null; state.formAfterSignIn = false;
     sessionStorage.removeItem('ibhan.auth');
     sessionStorage.removeItem('ibhan.idToken');
     if (!silent) {
@@ -226,6 +226,8 @@
       if (hold && !state.hold) state.hold = { booking: hold, payment: me.payment };
       var adminLoad = me.isAdmin && app.startAdmin ? app.startAdmin() : null;
       render();
+      // Picked a slot while signed out: once signed in, on to the "Patient details" form.
+      if (state.formAfterSignIn) { state.formAfterSignIn = false; if (state.slot) glideToForm(); }
       return adminLoad; // so the loading screen can wait for the admin page's data too
     }, function (e) { state.error = errText(e); render(); });
   }
@@ -385,6 +387,9 @@
     renderBand();
     var isAdmin = !!(state.me && state.me.isAdmin);
     if (isAdmin && $('admin')) $('admin').hidden = !!state.patientView;
+    // Hero buttons: in the admin view "Check today's slots" replaces "Book an appointment" and "Call".
+    var adminView = isAdmin && !state.patientView;
+    if ($('ctaToday')) { $('ctaBook').hidden = adminView; $('ctaCall').hidden = adminView; $('ctaToday').hidden = !adminView; }
     // "ADMIN VIEW" sits next to the "Book an appointment" heading while an admin is in patient view.
     var bsw = $('bookViewSwitch');
     if (bsw) {
@@ -455,7 +460,7 @@
 
   function renderForm() {
     var f = state.form;
-    var box = h('div', { class: 'step' }, h('h3', { text: t('step2') }),
+    var box = h('div', { class: 'step', id: 'formBox' }, h('h3', { text: t('step2') }),
       h('p', { class: 'small muted', text: t('updatesTo', { email: (state.user && state.user.email) || '' }) }));
     var grid = h('div', { class: 'grid2' });
     add(grid, field('name', 'fName', h('input', { id: 'in-name', type: 'text', autocomplete: 'name', maxlength: '60', value: f.name || '', oninput: bindInput('name') })));
@@ -464,13 +469,38 @@
       choices('gender', [{ value: 'female', key: 'gFemale' }, { value: 'male', key: 'gMale' }], f.gender,
         function (v) { f.gender = v; clearBad('gender'); render(); }), fieldErr('gender'));
     add(grid, g);
-    add(grid, field('mobile', 'fMobile', h('input', { id: 'in-mobile', type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', maxlength: '14', value: f.mobile || '', oninput: bindInput('mobile') })));
+    add(grid, field('mobile', 'fMobile', mobileInput(f)));
     add(grid, h('fieldset', { class: 'field', id: 'f-mode' }, h('legend', { text: t('fMode') }),
       choices('mode', [{ value: 'clinic', key: 'mClinic' }, { value: 'online', key: 'mOnline' }], f.mode, function (v) { f.mode = v; })));
     add(grid, h('div', { class: 'field span2', id: 'f-reason' }, h('label', { for: 'in-reason', text: t('fReason') }),
       h('textarea', { id: 'in-reason', maxlength: '300', placeholder: t('reasonPh'), oninput: bindInput('reason') }, f.reason || '')));
     add(box, grid);
     return box;
+  }
+
+  // Mobile number box: digits only, 10 at most (like the 12-digit UTR box). A +91, 91 or 0 in front of a
+  // pasted or autofilled number is dropped. An 11th typed digit is refused, with a line under the box saying
+  // why, so someone who started with 91 notices that the end of the number was cut off.
+  function cleanMobile(v) {
+    var d = String(v || '').replace(/\D/g, '');
+    if (d.length === 12 && d.slice(0, 2) === '91') d = d.slice(2);
+    else if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1);
+    return d;
+  }
+  function mobileInput(f) {
+    var inp = h('input', { id: 'in-mobile', type: 'tel', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'tel-national',
+      maxlength: '16', placeholder: t('mobilePh'), value: f.mobile || '' });
+    inp.addEventListener('input', function () {
+      var d = cleanMobile(inp.value), tooLong = d.length > 10;
+      if (tooLong) d = d.slice(0, 10);
+      if (inp.value !== d) inp.value = d;
+      f.mobile = d;
+      clearBad('mobile');
+      var note = $('note-mobile');
+      if (tooLong && !note) inp.parentNode.insertBefore(h('p', { class: 'field-err', id: 'note-mobile', role: 'status', text: t('mobileMax') }), inp.nextSibling);
+      else if (!tooLong && note) note.remove();
+    });
+    return inp;
   }
 
   function renderSlots(selectable) {
@@ -492,8 +522,11 @@
         'aria-pressed': String(!!chosen), 'aria-label': fmtTime(s.time) + ', ' + t(labels[s.status]),
         onclick: function () {
           // Open Google sign-in straight away (must run inside the tap, or browsers block the window).
-          if (!state.token) openSignIn();
+          // Signed in: on to the "Patient details" form. Signed out: the same once the sign-in is done.
+          var signedIn = !!state.token;
+          if (!signedIn) { openSignIn(); state.formAfterSignIn = true; }
           state.slot = { date: day.date, time: s.time }; state.error = ''; state.slotLost = false; render();
+          if (signedIn) glideToForm();
         }
       }, fmtTime(s.time), h('small', { text: t(labels[s.status]) }));
     })));
@@ -537,10 +570,102 @@
 
   // Scroll so `el` sits just below the sticky top bar.
   function scrollBelowBar(el, gap) {
-    var bar = document.querySelector('.topbar');
-    window.scrollTo({ top: el.getBoundingClientRect().top + window.pageYOffset - (bar ? bar.offsetHeight : 0) - gap, behavior: 'smooth' });
+    stopGlide();
+    window.scrollTo({ top: yBelowBar(el, gap), behavior: 'smooth' });
   }
-  var ONE_COLUMN = '(max-width: 719px)'; // phones: the QR sits above the payment details (styles.css: min-width 720px)
+
+  // ---------- guided scrolling ----------
+  // Scrolls that take the visitor to what matters next. They are animated here (not by CSS smooth
+  // scrolling) so their speed can be set: "Book an appointment" goes quickly to the section heading,
+  // then slowly over its four notes to the slots. Any touch, wheel or key press stops a glide at once.
+  var glideRun = null, glideEndY = null, GLIDE_STOP = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  function easeOut(p) { return 1 - Math.pow(1 - p, 3); }
+  function easeInOut(p) { return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(2 - 2 * p, 3) / 2; }
+  function easeGentle(p) { return (1 - Math.cos(Math.PI * p)) / 2; }
+  function fastMs(d) { return Math.min(700, Math.max(350, 300 + d * 0.15)); }
+  function reduceMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function barHeight() { var bar = document.querySelector('.topbar'); return bar ? bar.offsetHeight : 0; }
+  // The page position that puts `el` `gap` px below the sticky top bar (as far as the page can scroll).
+  function yBelowBar(el, gap) {
+    var y = el.getBoundingClientRect().top + window.pageYOffset - barHeight() - gap;
+    return Math.max(0, Math.min(Math.round(y), document.documentElement.scrollHeight - window.innerHeight));
+  }
+  function stopGlide() {
+    if (!glideRun) return;
+    cancelAnimationFrame(glideRun.raf); clearTimeout(glideRun.wait);
+    GLIDE_STOP.forEach(function (ev) { window.removeEventListener(ev, stopGlide, true); });
+    document.documentElement.style.scrollBehavior = '';
+    glideRun = null;
+  }
+  function jumpTo(y) { // for visitors whose phone asks for reduced motion
+    stopGlide();
+    var s = document.documentElement.style;
+    s.scrollBehavior = 'auto';
+    void getComputedStyle(document.documentElement).scrollBehavior; // apply it before scrolling, or Chrome may still animate
+    window.scrollTo(0, y);
+    s.scrollBehavior = '';
+  }
+  // legs: [{ el: () => element to bring under the top bar, gap, ms: distance => duration, ease, pause, skip: () => true to leave out }]
+  // The target is measured again on every frame, so a slot grid redrawn meanwhile doesn't throw it off.
+  function glide(legs) {
+    stopGlide();
+    glideEndY = null;
+    var run = glideRun = { raf: 0, wait: 0 }, i = 0;
+    GLIDE_STOP.forEach(function (ev) { window.addEventListener(ev, stopGlide, { capture: true, passive: true }); });
+    document.documentElement.style.scrollBehavior = 'auto'; // styles.css makes the page scroll smoothly
+    void getComputedStyle(document.documentElement).scrollBehavior;
+    function next() {
+      if (glideRun !== run) return;
+      var L = legs[i++];
+      if (!L) { glideEndY = window.pageYOffset; stopGlide(); return; }
+      var el = !(L.skip && L.skip()) && L.el();
+      if (!el) { next(); return; }
+      var from = window.pageYOffset, to = yBelowBar(el, L.gap), ms = L.ms(Math.abs(to - from)), t0 = 0;
+      if (Math.abs(to - from) < 2) { run.wait = setTimeout(next, L.pause || 0); return; }
+      run.raf = requestAnimationFrame(function frame(now) {
+        if (glideRun !== run) return;
+        if (!t0) t0 = now;
+        var p = Math.min(1, (now - t0) / ms), cur = L.el();
+        if (cur) to = yBelowBar(cur, L.gap);
+        window.scrollTo(0, Math.round(from + (to - from) * L.ease(p)));
+        if (p < 1) run.raf = requestAnimationFrame(frame);
+        else run.wait = setTimeout(next, L.pause || 0);
+      });
+    }
+    next();
+  }
+  // Hero "Book an appointment": quickly to the section heading, a short stop, then slowly over the four
+  // notes until the slots box reaches the top bar. The slow part is left out when the whole slots box is
+  // already on screen (laptops).
+  function glideToSlots() {
+    var head = document.querySelector('#book .section-head'), panel = $('bookingApp');
+    if (!head || !panel) return;
+    if ($('bookTitle')) $('bookTitle').focus({ preventScroll: true }); // keyboard users carry on from the booking section
+    if (reduceMotion()) { jumpTo(yBelowBar(head, 10)); return; }
+    glide([
+      { el: function () { return head; }, gap: 10, ms: fastMs, ease: easeOut, pause: 400 },
+      { el: function () { return panel; }, gap: 2, ease: easeGentle,
+        ms: function (d) { return Math.min(6000, Math.max(2500, d * 16)); },
+        skip: function () { return ($('slotsBox') || panel).getBoundingClientRect().bottom <= window.innerHeight; } }
+    ]);
+  }
+  // After a slot is chosen: the "Patient details" form just under the top bar, unless the form and its
+  // Pay button are already on screen.
+  function glideToForm() {
+    var form = $('formBox'), sb = $('submitBox');
+    if (!form) return;
+    if (sb && form.getBoundingClientRect().top >= barHeight() && sb.getBoundingClientRect().bottom <= window.innerHeight) return;
+    if (reduceMotion()) { jumpTo(yBelowBar(form, 2)); return; }
+    glide([{ el: function () { return $('formBox'); }, gap: 2, ease: easeInOut,
+      ms: function (d) { return Math.min(800, Math.max(400, 300 + d * 0.4)); } }]);
+  }
+  // Admin hero "Check today's slots": the first day of the slot grid just under the top bar.
+  function glideToToday() {
+    function target() { return document.querySelector('#adminApp .dayhead') || $('admin'); }
+    if (reduceMotion()) { var el = target(); if (el) jumpTo(yBelowBar(el, 12)); return; }
+    glide([{ el: target, gap: 12, ms: fastMs, ease: easeInOut }]);
+  }
+  var ONE_COLUMN = '(max-width: 719px)'; // phones: the payment box is one column (styles.css: two from 720px)
 
   // Male patients can book only an online video call. Explained in a dialog when Pay is pressed.
   function openMaleDialog() {
@@ -582,7 +707,7 @@
       consent: true, date: state.slot.date, time: state.slot.time
     }, true).then(function (res) {
       state.busy = false; state.hold = res; state.slot = null; state.utrDraft = ''; render();
-      // Phones: the payment box (QR first) right under the top bar. Wider screens show the whole section.
+      // Phones: the payment box right under the top bar (note, appointment, Step 1, QR). Wider screens show the whole section.
       if (window.matchMedia(ONE_COLUMN).matches) scrollBelowBar($('bookingApp'), 8);
       else window.scrollTo({ top: $('book').offsetTop - 70, behavior: 'smooth' });
     }, function (e) {
@@ -605,13 +730,24 @@
     try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { /* type=number */ }
   }
 
+  // Payment box, top to bottom as the patient acts: the two-steps note, the appointment, "Step 1" (pay
+  // within m:ss) with the QR and the UPI ID (copy icon) under it, the fee note, then "Step 2" (UTR) and
+  // Submit. On wider screens the QR sits in a column on the left.
   function renderPay() {
     var b = state.hold.booking, pay = state.hold.payment || (state.slots && state.slots.payment) || { fee: 500, upiId: '' };
     var box = h('div', { class: 'pay' });
+    var copyBtn = h('button', { class: 'copy-btn', type: 'button', 'aria-label': t('copyUpi'), title: t('copyUpi') },
+      h('span', { class: 'copy-ico', 'aria-hidden': 'true' }));
+    copyBtn.addEventListener('click', function () {
+      copyText(pay.upiId, copyBtn, function () {
+        toast(t('upiCopied'));
+        copyBtn.classList.add('done');
+        setTimeout(function () { copyBtn.classList.remove('done'); }, 2000);
+      });
+    });
     var qr = h('div', { class: 'pay-qr' },
       h('img', { src: 'assets/upi-qr.png', alt: t('qrAlt'), width: '240', height: '240' }),
-      h('div', { class: 'upi' }, h('span', { text: t('upiId') + ':' }), h('code', { text: pay.upiId }),
-        h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { copyText(pay.upiId, e.target); } })));
+      h('div', { class: 'upi' }, h('span', { text: t('upiId') + ':' }), h('code', { text: pay.upiId }), copyBtn));
     var left = Date.parse(b.holdExpiresAt) - Date.now();
     // "Step 1" (pay) and "Step 2" (UTR) labels, so a patient in a hurry doesn't stop after paying.
     var timer = h('p', { class: 'timer' + (left <= 0 ? ' out' : ''), id: 'holdTimer' },
@@ -628,19 +764,15 @@
       utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12);
       state.utrDraft = utrIn.value;
     });
-    var right = h('div', {},
-      h('h3', { class: 'pay-title', text: t('payTitle', { fee: pay.fee }) }),
-      h('p', { class: 'muted', text: t('payFor', { when: when(b), mode: modeLabel(b.mode) }) }),
-      timer,
-      h('p', { text: t('payHow', { fee: pay.fee }) }),
+    var head = h('div', { class: 'pay-head' },
+      h('p', { class: 'muted pay-for', text: t('payFor', { when: when(b), mode: modeLabel(b.mode) }) }),
+      timer);
+    var rest = h('div', { class: 'pay-rest' },
       h('p', { class: 'notice small fee-note', text: t('bookMeds') }),
-      h('div', { class: 'field utr', id: 'f-utr' }, utrHead('in-utr', true), utrIn,
-        h('p', { class: 'small muted' }, t('utrHelp') + ' ',
-          h('button', { class: 'linkbtn utr-what', type: 'button', 'aria-haspopup': 'dialog', text: t('utrWhat'),
-            onclick: function (e) { openUtrHelp(e.currentTarget); } }))),
+      h('div', { class: 'field utr', id: 'f-utr' }, utrHead('in-utr', true), utrIn),
       errP, submitBtn,
       h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('otherSlot'), onclick: function () { state.hold = null; state.error = ''; state.utrDraft = ''; render(); loadSlots(); } })));
-    add(box, [h('p', { class: 'notice pay-note', text: t('payStepsNote') }), qr, right]);
+    add(box, [h('p', { class: 'notice pay-note', text: t('payStepsNote') }), head, qr, rest]);
     startTimer(b, timer, pay.fee);
     return box;
   }
@@ -712,8 +844,12 @@
     state.timer = setInterval(tick, 1000);
   }
 
-  function copyText(text, btn) {
-    function ok() { btn.textContent = t('copied'); setTimeout(function () { btn.textContent = t('copy'); }, 2000); }
+  // done: what to show once copied (default: the button reads "Copied" for 2 seconds).
+  function copyText(text, btn, done) {
+    function ok() {
+      if (done) { done(); return; }
+      btn.textContent = t('copied'); setTimeout(function () { btn.textContent = t('copy'); }, 2000);
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback);
     else fallback();
     function fallback() {
@@ -860,6 +996,16 @@
     });
     $('topSignOut').addEventListener('click', function () { setMenu(false); signOut(); });
     initMenu();
+    var bookBtn = $('ctaBook'), todayBtn = $('ctaToday');
+    if (bookBtn) bookBtn.addEventListener('click', function (e) { e.preventDefault(); glideToSlots(); });
+    if (todayBtn) todayBtn.addEventListener('click', function () {
+      var shown = app.showTodaySlots ? app.showTodaySlots() : Promise.resolve(false);
+      glideToToday();
+      // When the booking window had to be fetched first, follow the grid once it is drawn (unless the admin has scrolled since).
+      shown.then(function (fetched) {
+        if (fetched && !glideRun && glideEndY !== null && Math.abs(window.pageYOffset - glideEndY) < 2) glideToToday();
+      });
+    });
     sessionStorage.removeItem('ibhan.idToken'); // older storage key
     restoreAuth();
     applyLang();
