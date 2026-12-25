@@ -177,7 +177,13 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .tri { display: inline-block; width: 0; height: 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
 .tri-l { border-right: 9px solid currentColor; }
 .tri-r { border-left: 9px solid currentColor; }
-@media (max-width: 719px) { .pager { width: 100%; margin-left: 0; justify-content: space-between; } }
+.pager .btn { white-space: nowrap; }
+.pager .lbl-short { display: none; }
+@media (max-width: 719px) {
+  .pager { width: 100%; margin-left: 0; justify-content: space-between; }
+  .pager .lbl-long { display: none; }
+  .pager .lbl-short { display: inline; }
+}
 .tab .count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px; border-radius: 999px; background: var(--rose); color: var(--white); font-size: 12px; }
 .pausebox { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: #e3f1e3; }
 .pausebox.on { background: #fbe3e6; }

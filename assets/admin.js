@@ -249,11 +249,18 @@
     function pageBtn(delta, key, can) {
       var mine = isPending('page:' + key);
       var mark = mine ? app.spinner() : h('span', { class: 'tri tri-' + (delta < 0 ? 'l' : 'r'), 'aria-hidden': 'true' });
+      // Phones show the short label ("Older" / "Newer") so the three buttons fit on one line.
       return h('button', { class: 'btn btn-sm btn-light', type: 'button', 'data-pager': key, disabled: st.busy || !can,
         'aria-busy': mine ? 'true' : null, onclick: function () { goPage(delta, key); } },
-        delta < 0 ? mark : null, t(key), delta > 0 ? mark : null);
+        delta < 0 ? mark : null, h('span', { class: 'lbl-long', text: t(key) }), h('span', { class: 'lbl-short', text: t(key + 'Short') }),
+        delta > 0 ? mark : null);
     }
-    return h('div', { class: 'pager' }, pageBtn(-1, 'aOlderSlots', !!p.hasOlder), pageBtn(1, 'aNewerSlots', !!p.hasNewer));
+    // "Today" jumps straight back to the booking window once the admin has moved away from it.
+    var todayMine = isPending('page:aToday');
+    var todayBtn = st.page !== 0 ? h('button', { class: 'btn btn-sm btn-light', type: 'button', 'data-pager': 'aToday', disabled: st.busy,
+      'aria-busy': todayMine ? 'true' : null, onclick: function () { goPage(-st.page, 'aToday'); } },
+      todayMine ? app.spinner() : null, t('aToday')) : null;
+    return h('div', { class: 'pager' }, pageBtn(-1, 'aOlderSlots', !!p.hasOlder), todayBtn, pageBtn(1, 'aNewerSlots', !!p.hasNewer));
   }
 
   function renderSlots(el, d) {
