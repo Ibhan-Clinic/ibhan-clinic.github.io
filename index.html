@@ -17,11 +17,12 @@
 <meta property="og:title" content="इभान क्लिनिक · Ibhan Clinic: Dr. Abhilasha Garg (BAMS)">
 <meta property="og:description" content="Ayurvedic care for better health. Sector 7, Rohini, Delhi. Book a clinic visit or an online consultation.">
 <meta property="og:image" content="https://ibhan-clinic.github.io/assets/og.png">
-<link rel="stylesheet" href="assets/styles.css?v=202612251014">
-<script src="assets/config.js?v=202612251014" defer></script>
-<script src="assets/i18n.js?v=202612251014" defer></script>
-<script src="assets/app.js?v=202612251014" defer></script>
-<script src="assets/admin.js?v=202612251014" defer></script>
+<link rel="stylesheet" href="assets/styles.css?v=202612251322">
+<noscript><style>.splash { display: none !important; }</style></noscript>
+<script src="assets/config.js?v=202612251322" defer></script>
+<script src="assets/i18n.js?v=202612251322" defer></script>
+<script src="assets/app.js?v=202612251322" defer></script>
+<script src="assets/admin.js?v=202612251322" defer></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script type="application/ld+json">
 {
@@ -53,6 +54,37 @@
 </script>
 </head>
 <body>
+<!-- Loading screen: app.js removes it once the appointment slots have loaded (styles.css hides it after 20 s at the latest). -->
+<div id="splash" class="splash" data-nosnippet>
+  <div class="splash-in">
+    <img class="splash-logo" src="assets/icon-192.png" alt="" width="96" height="96">
+    <p class="splash-brand"><b>Ibhan Clinic</b><span lang="hi">इभान क्लिनिक</span></p>
+    <div class="splash-show" aria-hidden="true">
+      <p class="splash-label">Specialities / विशेषज्ञता</p>
+      <ul class="splash-cards">
+        <li class="splash-card">
+          <span class="spec-icon"><svg viewBox="0 0 48 48"><circle cx="24" cy="18" r="10" fill="none" stroke="currentColor" stroke-width="4.5"/><path d="M24 28v14M17 36h14" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg></span>
+          <b>Gynae disorders</b><span lang="hi">स्त्री रोग</span>
+        </li>
+        <li class="splash-card">
+          <span class="spec-icon"><svg viewBox="0 0 48 48"><path d="M24 41s-15-9.2-15-20.2C9 15.4 13.1 11 18.2 11c2.6 0 4.6 1.3 5.8 3.2 1.2-1.9 3.2-3.2 5.8-3.2C34.9 11 39 15.4 39 20.8 39 31.8 24 41 24 41z" fill="currentColor"/></svg></span>
+          <b>Female infertility</b><span lang="hi">महिला बांझपन</span>
+        </li>
+        <li class="splash-card">
+          <span class="spec-icon"><svg viewBox="0 0 48 48"><g fill="currentColor"><ellipse cx="24" cy="12" rx="5.5" ry="8.5"/><ellipse cx="24" cy="12" rx="5.5" ry="8.5" transform="rotate(60 24 24)"/><ellipse cx="24" cy="12" rx="5.5" ry="8.5" transform="rotate(120 24 24)"/><ellipse cx="24" cy="12" rx="5.5" ry="8.5" transform="rotate(180 24 24)"/><ellipse cx="24" cy="12" rx="5.5" ry="8.5" transform="rotate(240 24 24)"/><ellipse cx="24" cy="12" rx="5.5" ry="8.5" transform="rotate(300 24 24)"/></g><circle cx="24" cy="24" r="5" fill="#CFA23A"/></svg></span>
+          <b>Women's hormonal health</b><span lang="hi">हार्मोनल स्वास्थ्य</span>
+        </li>
+        <li class="splash-card">
+          <span class="spec-icon"><svg viewBox="0 0 48 48"><path d="M39 9C20 9 9 18 9 31c0 3 .7 5.6 1.8 8 2.4-8.5 8.8-15 18.2-19-8 5-13 11.5-15 20 2 .7 4 1 6 1 13 0 19-13 19-32z" fill="currentColor"/></svg></span>
+          <b>Gut &amp; digestive issues</b><span lang="hi">पेट व पाचन समस्याएँ</span>
+        </li>
+      </ul>
+      <p class="splash-dots"><i></i><i></i><i></i><i></i></p>
+    </div>
+    <span class="spin splash-spin" aria-hidden="true"></span>
+    <p class="splash-msg" role="status"><b>Please wait, we are loading the website. <br>Thanks for your patience.</b><span lang="hi">कृपया प्रतीक्षा करें, वेबसाइट लोड हो रही है। <br>आपके धैर्य के लिए धन्यवाद।</span></p>
+  </div>
+</div>
 <a class="skip" href="#book" data-i18n="skip">Skip to booking</a>
 
 <header class="topbar">

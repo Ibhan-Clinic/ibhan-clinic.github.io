@@ -21,10 +21,12 @@
   function section() { return $('admin'); }
   function root() { return $('adminApp'); }
 
+  // Returns the first data load, so the page's loading screen can wait for it.
   app.startAdmin = function () {
     section().hidden = !!app.state.patientView;
-    load();
+    var first = load();
     if (location.hash === '#admin') setTimeout(function () { section().scrollIntoView({ behavior: 'smooth' }); }, 300);
+    return first;
   };
   app.onSignOut = function () { st.data = null; st.page = 0; closeDetail(); section().hidden = true; };
   app.renderAdmin = render;

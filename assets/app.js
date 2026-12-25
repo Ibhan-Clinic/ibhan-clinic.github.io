@@ -224,8 +224,9 @@
       if (state.user && !state.user.email) { state.user = { email: me.email, name: me.name }; saveAuth(); }
       var hold = (me.bookings || []).filter(function (b) { return b.status === 'HOLD'; })[0];
       if (hold && !state.hold) state.hold = { booking: hold, payment: me.payment };
-      if (me.isAdmin && app.startAdmin) app.startAdmin();
+      var adminLoad = me.isAdmin && app.startAdmin ? app.startAdmin() : null;
       render();
+      return adminLoad; // so the loading screen can wait for the admin page's data too
     }, function (e) { state.error = errText(e); render(); });
   }
 
@@ -401,7 +402,7 @@
         h('button', { class: 'btn btn-outline', type: 'button', text: t('retry'), onclick: loadSlots }));
       return;
     }
-    if (!state.slots) { add(root, h('p', { class: 'muted', text: t('loading') })); return; }
+    if (!state.slots) { add(root, h('p', { class: 'busybar', role: 'status' }, spinner(), t('loading'))); return; }
     if (state.error) add(root, h('p', { class: 'notice err', role: 'alert', text: state.error }));
     if (state.done) { add(root, renderDone()); add(root, renderMine()); return; }
     if (state.hold) { add(root, renderPay()); return; }
@@ -830,8 +831,26 @@
     closeBtn.focus();
   }
 
+  // ---------- loading screen ----------
+  // #splash (index.html) covers the page from the first paint and goes once the first slot answer is in
+  // (for someone already signed in in this tab: also their bookings and, for the doctor, the admin data),
+  // so the page appears complete. If the server is very slow it goes after SPLASH_MAX_MS anyway and the
+  // booking box shows its own spinner until the slots arrive. styles.css hides it at the same time on its own.
+  var SPLASH_MAX_MS = 20000;
+  function hideSplash() {
+    document.documentElement.classList.remove('splash-lock');
+    var el = $('splash');
+    if (!el || el.classList.contains('splash-done')) return;
+    el.classList.add('splash-done');
+    setTimeout(function () { el.remove(); }, 400);
+  }
+
   // ---------- start ----------
   function start() {
+    if ($('splash')) {
+      document.documentElement.classList.add('splash-lock');
+      setTimeout(hideSplash, Math.max(0, SPLASH_MAX_MS - performance.now()));
+    }
     var saved = localStorage.getItem('ibhan.lang');
     if (saved === 'en' || saved === 'hi') state.lang = saved;
     $('langBtn').addEventListener('click', function () {
@@ -845,8 +864,9 @@
     restoreAuth();
     applyLang();
     if (CFG.API_URL && CFG.CLIENT_ID) {
-      loadSlots();
-      if (state.token) loadMe();
+      var first = [loadSlots()];
+      if (state.token) first.push(loadMe());
+      Promise.all(first.map(function (p) { return p.then(null, function () {}); })).then(hideSplash, hideSplash);
       var tries = 0;
       (function waitGsi() {
         if (window.google && google.accounts && google.accounts.id) initGsi();
@@ -858,7 +878,7 @@
       });
       setInterval(tick, POLL_MS);
       document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
-    }
+    } else hideSplash();
   }
 
   // Live updates: every POLL_MS while the page is on screen (paused in background tabs).
