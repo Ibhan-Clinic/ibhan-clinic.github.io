@@ -171,6 +171,9 @@
     $('whoTop').hidden = !signedIn;
     $('whoEmail').textContent = email;
     $('whoEmail').title = email;
+    var mb = $('menuBtn');
+    if (mb) { mb.setAttribute('aria-label', t('menu')); mb.title = t('menu'); }
+    if (!signedIn) setMenu(false);
   }
   function onCredential(resp) {
     if (!resp || !resp.credential) return;
@@ -739,18 +742,82 @@
       h('p', { class: 'muted', text: when(state.done) + ' · ' + modeLabel(state.done.mode) }));
   }
 
+  function todayIst() { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }
+  // One appointment in "My appointments" or "My history": date, status, details, Meet and prescription links.
+  function bookingItem(b, withExtras) {
+    var extras = withExtras ? ((state.me && state.me.extras) || []).filter(function (x) { return x.bookingId === b.id; }) : [];
+    var links = [];
+    if (b.meetLink) links.push(h('a', { class: 'btn btn-green btn-sm', href: b.meetLink, target: '_blank', rel: 'noopener', text: t('joinMeet') }));
+    if (b.rxLink) links.push(h('a', { class: 'btn btn-outline btn-sm', href: b.rxLink, target: '_blank', rel: 'noopener', text: t('viewRx') }));
+    return h('li', { class: 'item' },
+      h('div', { class: 'item-head' }, h('b', { text: when(b) }), h('span', { class: 'badge s-' + b.status, text: t('s' + b.status) })),
+      h('p', { class: 'small muted', text: modeLabel(b.mode) + ' · ' + b.name + (b.utr ? ' · UTR ' + b.utr : '') }),
+      links.length ? h('div', { class: 'actions' }, links) : null,
+      extras.length ? h('ul', { class: 'hist-extras' }, extras.map(function (x) {
+        return h('li', {},
+          h('span', { text: t('histExtra', { amount: x.amount, reason: x.reason }) + ' ' }),
+          h('span', { class: 'badge ' + ({ REQUESTED: 's-HOLD', CHECKING: 's-PENDING', PAID: 's-CONFIRMED' }[x.status] || ''), text: t('px' + x.status) }),
+          x.status === 'REQUESTED' ? h('button', { class: 'linkbtn', type: 'button', text: t('xBandBtn'), onclick: function (e) { openExtraPay(x, e.currentTarget); } }) : null);
+      })) : null);
+  }
+  // "My appointments" under the form: only what is still ahead (today's stays all day for the Meet link) or waiting.
   function renderMine() {
-    var list = (state.me && state.me.bookings || []).filter(function (b) { return b.status !== 'EXPIRED'; });
+    var today = todayIst();
+    var list = (state.me && state.me.bookings || []).filter(function (b) {
+      return b.status === 'PENDING' || b.status === 'HOLD' || (b.status === 'CONFIRMED' && b.date >= today);
+    });
     if (!list.length) return null;
     var box = h('div', { class: 'step' }, h('h3', { text: t('myTitle') }));
-    add(box, h('ul', { class: 'list' }, list.map(function (b) {
-      return h('li', { class: 'item' },
-        h('div', { class: 'item-head' }, h('b', { text: when(b) }), h('span', { class: 'badge s-' + b.status, text: t('s' + b.status) })),
-        h('p', { class: 'small muted', text: modeLabel(b.mode) + ' · ' + b.name + (b.utr ? ' · UTR ' + b.utr : '') }),
-        b.meetLink ? h('a', { class: 'btn btn-green btn-sm', href: b.meetLink, target: '_blank', rel: 'noopener', text: t('joinMeet') }) : null);
-    })));
-    add(box, h('p', { class: 'small muted', text: t('cancelInfo') }));
+    add(box, h('ul', { class: 'list' }, list.map(function (b) { return bookingItem(b, false); })));
+    add(box, h('p', { class: 'small muted' }, t('cancelInfo') + ' ',
+      h('button', { class: 'linkbtn', type: 'button', text: t('seeHistory'), onclick: function (e) { openHistory(e.currentTarget); } })));
     return box;
+  }
+
+  // ---------- ☰ menu (My history, Sign out) ----------
+  function setMenu(open) {
+    var m = $('topMenu'), b = $('menuBtn');
+    if (!m || !b) return;
+    m.hidden = !open;
+    b.setAttribute('aria-expanded', String(open));
+    if (open) { var first = m.querySelector('button'); if (first) first.focus(); }
+  }
+  function initMenu() {
+    var btn = $('menuBtn'), menu = $('topMenu');
+    btn.addEventListener('click', function (e) { e.stopPropagation(); setMenu(menu.hidden); });
+    $('menuHistory').addEventListener('click', function () { setMenu(false); openHistory(btn); });
+    document.addEventListener('click', function (e) { if (!menu.hidden && !menu.contains(e.target)) setMenu(false); });
+    menu.addEventListener('keydown', function (e) {
+      var items = Array.prototype.slice.call(menu.querySelectorAll('button')), i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); setMenu(false); btn.focus(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+      }
+    });
+  }
+  // All the patient's appointments (newest first) with their Meet links, prescriptions and extra payments.
+  function openHistory(opener) {
+    if ($('historyDialog')) return;
+    var list = (state.me && state.me.bookings) || [];
+    var closeBtn = h('button', { class: 'modal-x', type: 'button', 'aria-label': t('aClose'), title: t('aClose') }, '✕');
+    var overlay = h('div', { class: 'modal-backdrop', id: 'historyDialog' },
+      h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'historyTitle' },
+        h('div', { class: 'modal-head' }, h('h3', { id: 'historyTitle', text: t('myHistory') }), closeBtn),
+        list.length ? h('ul', { class: 'list' }, list.map(function (b) { return bookingItem(b, true); }))
+          : h('p', { class: 'muted', text: state.me ? t('histEmpty') : t('loading') }),
+        h('p', { class: 'small muted', text: t('cancelInfo') })));
+    function onKey(e) { if (e.key === 'Escape' && !$('extraPay') && !$('utrHelp')) { e.preventDefault(); close(); } }
+    function close() {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey, true);
+      if (opener && opener.isConnected) opener.focus();
+    }
+    closeBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(overlay);
+    closeBtn.focus();
   }
 
   // ---------- start ----------
@@ -762,7 +829,8 @@
       localStorage.setItem('ibhan.lang', state.lang);
       applyLang();
     });
-    $('topSignOut').addEventListener('click', function () { signOut(); });
+    $('topSignOut').addEventListener('click', function () { setMenu(false); signOut(); });
+    initMenu();
     sessionStorage.removeItem('ibhan.idToken'); // older storage key
     restoreAuth();
     applyLang();
