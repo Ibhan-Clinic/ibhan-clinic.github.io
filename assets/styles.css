@@ -107,7 +107,9 @@ ul.lead li::marker { color: var(--gold-dk); }
 }
 .field textarea { min-height: 70px; resize: vertical; }
 .field input:focus, .field textarea:focus, .field select:focus { outline: 3px solid rgba(43, 104, 43, .25); border-color: var(--green); }
-.field.bad input, .field.bad textarea { border-color: var(--rose); }
+.field.bad input, .field.bad textarea { border-color: var(--rose); border-width: 2px; background: #fdf3f5; }
+.field.bad .choice span { border-color: var(--rose); }
+.field-err { margin: 2px 0 0; color: var(--rose-dk); font-size: 14px; font-weight: 700; }
 fieldset.field { border: 0; padding: 0; margin: 0; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choice { position: relative; }
@@ -168,6 +170,10 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .kv dd { margin: 0; word-break: break-word; }
 .utr-big { font-family: ui-monospace, Consolas, monospace; font-size: 18px; font-weight: 700; letter-spacing: 1px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.rx-ready { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.rx-ready h4 { margin: 0 0 8px; font-size: 16px; color: var(--dark); }
+.rx-preview { display: block; max-width: 100%; max-height: 220px; border: 1px solid var(--line); border-radius: 8px; margin: 0 0 8px; background: var(--white); }
+.rx-file { font-weight: 700; margin: 0 0 8px; word-break: break-all; }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0; }
 .tab { font: inherit; padding: 8px 14px; border-radius: 999px; border: 1.5px solid #cfc6ad; background: var(--white); cursor: pointer; }
 .tab[aria-selected="true"] { background: var(--dark); color: var(--cream); border-color: var(--dark); }

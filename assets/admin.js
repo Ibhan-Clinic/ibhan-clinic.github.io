@@ -9,6 +9,10 @@
   // page: which 3 working days the Slots tab shows (0 = the booking window, -1 older, 1 newer).
   var st = { data: null, tab: 'slots', page: 0, busy: false, pending: '', polling: false, filter: 'all', from: '', to: '' };
   var detail = null; // the booked / on-hold slot whose details box is open: { date, time, opener }
+  // Prescription chosen in the details box but not sent yet: { id, name, mimeType, data, size, preview, preparing, error, sendError }
+  var rx = null;
+  var rxSentFor = ''; // booking that just got its prescription (shows the success line)
+  var RX_MAX = 5 * 1024 * 1024;
 
   function $(id) { return document.getElementById(id); }
   function section() { return $('admin'); }
@@ -45,7 +49,7 @@
   // "unchanged" unless something happened, so this is cheap. Skipped while the admin is typing
   // in a field or pressing a button, and tried again on the next check.
   app.pollAdmin = function () {
-    if (!st.data || st.busy || st.polling || section().hidden) return;
+    if (!st.data || st.busy || st.polling || rx || section().hidden) return;
     st.polling = true;
     var page = st.page;
     app.api('admin', { since: st.data.version, page: page }, true).then(function (d) {
@@ -91,6 +95,7 @@
       full && b.confirmedBy ? [h('dt', { text: t('aConfirmedBy') }), h('dd', { text: b.confirmedBy + ', ' + stamp(b.confirmedAt) })] : null,
       b.meetLink ? [h('dt', { text: 'Meet' }), h('dd', {}, h('a', { href: b.meetLink, target: '_blank', rel: 'noopener', text: b.meetLink }))] : null,
       b.notes ? [h('dt', { text: '!' }), h('dd', { text: b.notes })] : null,
+      full && b.rxAt ? [h('dt', { text: t('aRxLabel') }), h('dd', { text: t('aRxSentAt', { time: stamp(b.rxAt) }) })] : null,
       full ? [h('dt', { text: t('aBookingId') }), h('dd', { text: b.id })] : null);
   }
 
@@ -126,6 +131,7 @@
   function closeDetail() {
     var m = $('slotDetail');
     if (m) m.remove();
+    rx = null; rxSentFor = '';
     document.removeEventListener('keydown', onKey, true);
     var opener = detail && detail.opener;
     detail = null;
@@ -143,7 +149,8 @@
       b.status === 'HOLD' ? h('p', { class: 'small muted', text: t('aHolding', { time: app.fmtClock(b.holdExpiresAt) }) }) : null,
       h('p', { text: b.name + ', ' + b.age + ', ' + genderText(b.gender) }),
       details(b, true),
-      b.meetLink ? h('p', {}, h('a', { class: 'btn btn-green btn-sm', href: b.meetLink, target: '_blank', rel: 'noopener', text: t('aOpenMeet') })) : null)
+      detailActions(b),
+      rxPanel(b))
       : h('p', { class: 'muted', text: t('aNoBookingHere') });
     var overlay = h('div', { class: 'modal-backdrop', id: 'slotDetail' },
       h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'slotDetailTitle' },
@@ -158,6 +165,120 @@
       document.addEventListener('keydown', onKey, true);
       closeBtn.focus();
     }
+  }
+
+  // ---------- prescriptions (details box of a confirmed appointment) ----------
+  // Buttons: Open Google Meet, then View prescription / Upload (new) prescription.
+  function detailActions(b) {
+    var acts = [];
+    if (b.meetLink) acts.push(h('a', { class: 'btn btn-green btn-sm', href: b.meetLink, target: '_blank', rel: 'noopener', text: t('aOpenMeet') }));
+    if (b.status === 'CONFIRMED') {
+      if (b.rxLink) acts.push(h('a', { class: 'btn btn-outline btn-sm', href: b.rxLink, target: '_blank', rel: 'noopener', text: t('aRxView') }));
+      if (!rx || rx.id !== b.id) acts.push(rxPicker(b));
+    }
+    return acts.length ? h('div', { class: 'actions' }, acts) : null;
+  }
+
+  // On a phone the file chooser offers the camera, the gallery, files and Drive.
+  function rxPicker(b) {
+    var input = h('input', { type: 'file', accept: 'image/*,application/pdf', hidden: true,
+      onchange: function () { var f = input.files && input.files[0]; if (f) rxPrepare(b, f); } });
+    return h('span', { class: 'rx-pick' },
+      h('button', { class: 'btn btn-sm ' + (b.rxLink ? 'btn-light' : 'btn-rose'), type: 'button', disabled: st.busy,
+        onclick: function () { input.value = ''; input.click(); } }, t(b.rxLink ? 'aRxReplace' : 'aRxUpload')),
+      input);
+  }
+
+  function readDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(String(fr.result)); };
+      fr.onerror = function () { reject({ code: 'RX_BAD_FILE' }); };
+      fr.readAsDataURL(file);
+    });
+  }
+  // Photos are made smaller before upload (longest side 2000 px, JPEG), so they go up quickly on a phone.
+  function shrinkImage(file) {
+    return readDataUrl(file).then(function (url) {
+      return new Promise(function (resolve, reject) {
+        var img = new Image();
+        img.onload = function () {
+          var w = img.naturalWidth, ht = img.naturalHeight;
+          if (!w || !ht) { reject({ code: 'RX_BAD_FILE' }); return; }
+          var k = Math.min(1, 2000 / Math.max(w, ht)), c = document.createElement('canvas');
+          c.width = Math.round(w * k); c.height = Math.round(ht * k);
+          var g = c.getContext('2d');
+          g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); // a see-through PNG gets a white page
+          g.drawImage(img, 0, 0, c.width, c.height);
+          var out = c.toDataURL('image/jpeg', 0.85), data = out.slice(out.indexOf(',') + 1);
+          if (data.length * 0.75 > RX_MAX) { reject({ code: 'RX_TOO_BIG' }); return; }
+          resolve({ mimeType: 'image/jpeg', data: data, size: Math.round(data.length * 0.75), preview: out });
+        };
+        img.onerror = function () { reject({ code: 'RX_BAD_FILE' }); };
+        img.src = url;
+      });
+    });
+  }
+  function rxPrepare(b, file) {
+    var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    rx = { id: b.id, name: file.name, preparing: true };
+    renderDetail();
+    var job = !isPdf ? shrinkImage(file) : file.size > RX_MAX ? Promise.reject({ code: 'RX_TOO_BIG' })
+      : readDataUrl(file).then(function (url) { return { mimeType: 'application/pdf', data: url.slice(url.indexOf(',') + 1), size: file.size, preview: '' }; });
+    job.then(function (r) {
+      if (!rx || rx.id !== b.id) return; // the box was closed meanwhile
+      rx = { id: b.id, name: file.name, mimeType: r.mimeType, data: r.data, size: r.size, preview: r.preview };
+      renderDetail();
+      var send = document.querySelector('#slotDetail .rx-send');
+      if (send) send.focus();
+    }, function (e) {
+      if (!rx || rx.id !== b.id) return;
+      rx = { id: b.id, error: app.errText(e && e.code ? e : { code: 'RX_BAD_FILE' }) };
+      renderDetail();
+    });
+  }
+
+  // The chosen file, shown for a last check before it goes to the patient; or the success line.
+  function rxPanel(b) {
+    if (rxSentFor === b.id && !rx) return h('p', { class: 'notice ok', role: 'status', text: t('aRxSent', { email: b.email }) });
+    if (!rx || rx.id !== b.id) return null;
+    if (rx.preparing) return h('p', { class: 'busybar', role: 'status' }, app.spinner(), t('aRxPreparing'));
+    var sending = isPending('rx');
+    var cancel = h('button', { class: 'btn btn-light btn-sm', type: 'button', disabled: sending, text: t('aRxCancel'),
+      onclick: function () { rx = null; renderDetail(); } });
+    if (rx.error) {
+      return h('div', { class: 'rx-ready' }, h('p', { class: 'notice err', role: 'alert', text: rx.error }), h('div', { class: 'actions' }, rxPicker(b), cancel));
+    }
+    return h('div', { class: 'rx-ready' },
+      h('h4', { text: t(b.rxLink ? 'aRxCheckReplace' : 'aRxCheck') }),
+      rx.preview ? h('img', { class: 'rx-preview', src: rx.preview, alt: t('aRxPreview'), onload: function () {
+        // the preview pushes the Send button down: show the end of the box, where the buttons are
+        var m = document.querySelector('#slotDetail .modal');
+        if (m) m.scrollTop = m.scrollHeight;
+      } })
+        : h('p', { class: 'rx-file', text: rx.name + ' · ' + Math.max(1, Math.round(rx.size / 1024)) + ' KB' }),
+      h('p', { class: 'small', text: t('aRxSendTo', { name: b.name, email: b.email }) }),
+      b.rxLink ? h('p', { class: 'small muted', text: t('aRxReplaceNote') }) : null,
+      rx.sendError ? h('p', { class: 'notice err', role: 'alert', text: rx.sendError }) : null,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-rose btn-sm rx-send', type: 'button', disabled: st.busy, 'aria-busy': sending ? 'true' : null,
+          onclick: function () { rxSend(b); } }, sending ? app.spinner() : null, sending ? t('aRxSending') : t('aRxSend')),
+        cancel));
+  }
+
+  function rxSend(b) {
+    if (st.busy || !rx || !rx.data) return;
+    st.busy = true; st.pending = 'rx'; rx.sendError = ''; render();
+    app.api('rxUpload', { id: b.id, mimeType: rx.mimeType, data: rx.data, page: st.page }, true).then(function (d) {
+      st.busy = false; st.pending = ''; st.data = d; rx = null; rxSentFor = b.id;
+      var w = d.warnings || [];
+      app.toast(w.length ? w.map(function (c) { return t('aWarn' + c); }).join(' ') : t('aRxSent', { email: b.email }));
+      render();
+    }, function (e) {
+      st.busy = false; st.pending = '';
+      if (rx) rx.sendError = app.errText(e);
+      render();
+    });
   }
 
   // ---------- main panel ----------

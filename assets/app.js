@@ -341,8 +341,29 @@
   }
   app.render = render;
 
+  // Form fields that failed the last "Pay" press get a red outline and a message saying what is wrong.
+  var FIELD_ERR = { name: 'errName', age: 'errAge', gender: 'errGender', mobile: 'errMobile' };
+  function isBad(name) { return (state.bad || []).indexOf(name) >= 0; }
+  function fieldErrText(name) {
+    if (name !== 'mobile') return t(FIELD_ERR[name]);
+    var d = String(state.form.mobile || '').replace(/\D/g, '');
+    return !d.length ? t('errMobileEmpty') : d.length === 10 ? t('errMobileStart') : t('errMobile', { n: d.length });
+  }
+  function fieldErr(name) { return isBad(name) ? h('p', { class: 'field-err', id: 'err-' + name, text: fieldErrText(name) }) : null; }
+  // Typing in a field takes its message away (without redrawing, so the keyboard stays open).
+  function clearBad(name) {
+    if (!isBad(name)) return;
+    state.bad = state.bad.filter(function (x) { return x !== name; });
+    var f = $('f-' + name), e = $('err-' + name), i = $('in-' + name), m = $('formErr');
+    if (f) f.classList.remove('bad');
+    if (e) e.remove();
+    if (i) { i.removeAttribute('aria-invalid'); i.removeAttribute('aria-describedby'); }
+    if (m && !state.bad.length) m.remove();
+  }
   function field(name, labelKey, input) {
-    return h('div', { class: 'field', id: 'f-' + name }, h('label', { for: 'in-' + name, text: t(labelKey) }), input);
+    if (isBad(name)) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'err-' + name); }
+    return h('div', { class: 'field' + (isBad(name) ? ' bad' : ''), id: 'f-' + name },
+      h('label', { for: 'in-' + name, text: t(labelKey) }), input, fieldErr(name));
   }
   function choices(name, opts, current, onchange) {
     return h('div', { class: 'choices', role: 'radiogroup' }, opts.map(function (o) {
@@ -352,7 +373,7 @@
     }));
   }
   function bindInput(name) {
-    return function (e) { state.form[name] = e.target.value; markBad(name, false); };
+    return function (e) { state.form[name] = e.target.value; clearBad(name); };
   }
   function markBad(name, bad) { var f = $('f-' + name); if (f) f.classList.toggle('bad', !!bad); }
 
@@ -363,9 +384,9 @@
     var grid = h('div', { class: 'grid2' });
     add(grid, field('name', 'fName', h('input', { id: 'in-name', type: 'text', autocomplete: 'name', maxlength: '60', value: f.name || '', oninput: bindInput('name') })));
     add(grid, field('age', 'fAge', h('input', { id: 'in-age', type: 'number', inputmode: 'numeric', min: '1', max: '110', value: f.age || '', oninput: bindInput('age') })));
-    var g = h('fieldset', { class: 'field span2', id: 'f-gender' }, h('legend', { text: t('fGender') }),
+    var g = h('fieldset', { class: 'field span2' + (isBad('gender') ? ' bad' : ''), id: 'f-gender' }, h('legend', { text: t('fGender') }),
       choices('gender', [{ value: 'female', key: 'gFemale' }, { value: 'male', key: 'gMale' }], f.gender,
-        function (v) { f.gender = v; render(); }));
+        function (v) { f.gender = v; clearBad('gender'); render(); }), fieldErr('gender'));
     add(grid, g);
     add(grid, field('mobile', 'fMobile', h('input', { id: 'in-mobile', type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', maxlength: '14', value: f.mobile || '', oninput: bindInput('mobile') })));
     add(grid, h('fieldset', { class: 'field', id: 'f-mode' }, h('legend', { text: t('fMode') }),
@@ -428,6 +449,7 @@
       h('span', {}, t('consent') + ' ', h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: '(' + t('consentLink') + ')' }))));
     if (state.slot) add(box, h('p', { class: 'muted', text: fmtDay(state.slot.date) + ', ' + fmtTime(state.slot.time) }));
     else add(box, h('p', { class: 'small muted', text: t('pickSlot') }));
+    if (state.bad && state.bad.length) add(box, h('p', { class: 'notice err', id: 'formErr', role: 'alert', text: t('errFixAbove') }));
     add(box, h('button', {
       class: 'btn btn-rose btn-block', type: 'button', disabled: state.busy || !f.consent || !state.slot,
       'aria-busy': state.busy ? 'true' : null, onclick: submitHold
@@ -474,8 +496,9 @@
   function submitHold() {
     if (state.form.gender === 'male' && state.form.mode !== 'online') { openMaleDialog(); return; }
     var bad = formProblems();
-    ['name', 'age', 'gender', 'mobile'].forEach(function (k) { markBad(k, bad.indexOf(k) >= 0); });
-    if (bad.length) { state.error = bad.indexOf('slot') >= 0 && bad.length === 1 ? t('pickSlot') : t('eBAD_INPUT'); render(); return; }
+    state.bad = bad.filter(function (k) { return FIELD_ERR[k]; });
+    if (state.bad.length) { state.error = ''; render(); showFirstBad(); return; }
+    if (bad.length) { state.error = t('pickSlot'); render(); return; }
     var f = state.form;
     state.busy = true; state.error = ''; render();
     api('hold', {
@@ -487,10 +510,23 @@
       if (window.matchMedia(ONE_COLUMN).matches) scrollBelowBar($('bookingApp'), 8);
       else window.scrollTo({ top: $('book').offsetTop - 70, behavior: 'smooth' });
     }, function (e) {
-      state.busy = false; state.error = errText(e);
+      state.busy = false;
+      if (e.code === 'BAD_INPUT' && FIELD_ERR[e.field]) { state.bad = [e.field]; state.error = ''; render(); showFirstBad(); return; }
+      state.error = errText(e);
       if (e.code === 'SLOT_TAKEN' || e.code === 'SLOT_CLOSED') state.slot = null;
       render(); loadSlots();
     });
+  }
+  // Bring the first wrong field into view under the top bar and put the cursor in it.
+  function showFirstBad() {
+    var f = state.bad && state.bad[0] && $('f-' + state.bad[0]);
+    if (!f) return;
+    scrollBelowBar(f, 12);
+    var i = f.querySelector('input');
+    if (!i) return;
+    i.focus({ preventScroll: true });
+    // cursor after the last character, so Backspace works straight away (number boxes don't allow this)
+    try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { /* type=number */ }
   }
 
   function renderPay() {
