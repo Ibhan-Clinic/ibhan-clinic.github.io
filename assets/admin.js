@@ -179,6 +179,14 @@
   function detailActions(b) {
     var acts = [];
     if (b.meetLink) acts.push(h('a', { class: 'btn btn-green btn-sm', href: b.meetLink, target: '_blank', rel: 'noopener', text: t('aOpenMeet') }));
+    // A request waiting for confirmation (UTR sent) can be confirmed or released here too, not only in the Requests tab.
+    if (b.status === 'PENDING') {
+      var vars = { name: b.name, fee: (st.data && st.data.payment && st.data.payment.fee) || 500, utr: b.utr };
+      acts.push(btn('btn-green', 'aConfirm', function () { act('confirm', { id: b.id }, t('aConfirmAsk', vars), 'confirm:' + b.id); }, 'confirm:' + b.id));
+      acts.push(btn('btn-danger', 'aRelease', function () {
+        act('release', { id: b.id }, t('aReleaseAsk', vars), 'release:' + b.id, { done: closeDetail });
+      }, 'release:' + b.id));
+    }
     if (b.status === 'CONFIRMED') {
       if (b.rxLink) acts.push(h('a', { class: 'btn btn-outline btn-sm', href: b.rxLink, target: '_blank', rel: 'noopener', text: t('aRxView') }));
       if (!rx || rx.id !== b.id) acts.push(rxPicker(b));

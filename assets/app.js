@@ -344,7 +344,7 @@
           h('div', { class: 'upi' }, h('span', { text: t('upiId') + ':' }), h('code', { text: pay.upiId }),
             h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { copyText(pay.upiId, e.target); } }))),
         h('p', { text: t('payHow', { fee: x.amount }) }),
-        h('div', { class: 'field utr', id: 'f-xutr' }, h('label', { for: 'in-xutr', text: t('utrLabel') }), utrIn,
+        h('div', { class: 'field utr', id: 'f-xutr' }, utrHead('in-xutr', false), utrIn,
           h('p', { class: 'small muted' }, t('utrHelp') + ' ',
             h('button', { class: 'linkbtn utr-what', type: 'button', 'aria-haspopup': 'dialog', text: t('utrWhat'),
               onclick: function (e) { openUtrHelp(e.currentTarget); } }))),
@@ -612,7 +612,9 @@
       h('div', { class: 'upi' }, h('span', { text: t('upiId') + ':' }), h('code', { text: pay.upiId }),
         h('button', { class: 'btn btn-light btn-sm', type: 'button', text: t('copy'), onclick: function (e) { copyText(pay.upiId, e.target); } })));
     var left = Date.parse(b.holdExpiresAt) - Date.now();
-    var timer = h('p', { class: 'timer' + (left <= 0 ? ' out' : ''), id: 'holdTimer' });
+    // "Step 1" (pay) and "Step 2" (UTR) labels, so a patient in a hurry doesn't stop after paying.
+    var timer = h('p', { class: 'timer' + (left <= 0 ? ' out' : ''), id: 'holdTimer' },
+      h('span', { class: 'step-tag', text: t('step1Tag') }), h('span', { class: 'timer-text' }));
     // The typed UTR is kept in state so an error message (which redraws this panel) doesn't wipe it.
     // inputmode + pattern [0-9]* bring up the number keypad on Android and iPhone (older iPhones need the pattern).
     var utrIn = h('input', { id: 'in-utr', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '12', pattern: '[0-9]*', enterkeyhint: 'done',
@@ -631,15 +633,23 @@
       timer,
       h('p', { text: t('payHow', { fee: pay.fee }) }),
       h('p', { class: 'notice small fee-note', text: t('bookMeds') }),
-      h('div', { class: 'field utr', id: 'f-utr' }, h('label', { for: 'in-utr', text: t('utrLabel') }), utrIn,
+      h('div', { class: 'field utr', id: 'f-utr' }, utrHead('in-utr', true), utrIn,
         h('p', { class: 'small muted' }, t('utrHelp') + ' ',
           h('button', { class: 'linkbtn utr-what', type: 'button', 'aria-haspopup': 'dialog', text: t('utrWhat'),
             onclick: function (e) { openUtrHelp(e.currentTarget); } }))),
       errP, submitBtn,
       h('p', {}, h('button', { class: 'linkbtn', type: 'button', text: t('otherSlot'), onclick: function () { state.hold = null; state.error = ''; state.utrDraft = ''; render(); loadSlots(); } })));
-    add(box, [qr, right]);
+    add(box, [h('p', { class: 'notice pay-note', text: t('payStepsNote') }), qr, right]);
     startTimer(b, timer, pay.fee);
     return box;
+  }
+  // The UTR box heading: (Step 2) "UTR / UPI reference number (12 digits)" + "(What is UTR?)" link.
+  function utrHead(inputId, withStep) {
+    return h('div', { class: 'utr-head' },
+      withStep ? h('span', { class: 'step-tag', text: t('step2Tag') }) : null,
+      h('label', { for: inputId, text: t('utrLabel') }),
+      h('button', { class: 'linkbtn utr-what', type: 'button', 'aria-haspopup': 'dialog', text: '(' + t('utrWhat') + ')',
+        onclick: function (e) { openUtrHelp(e.currentTarget); } }));
   }
 
   // The timer element is created before it is attached to the page, so keep a reference
@@ -695,7 +705,7 @@
         return;
       }
       var s = Math.ceil(ms / 1000), mm = Math.floor(s / 60), ss = s % 60;
-      el.textContent = t('payTimer', { fee: fee, left: mm + ':' + (ss < 10 ? '0' : '') + ss });
+      (el.querySelector('.timer-text') || el).textContent = t('payTimer', { fee: fee, left: mm + ':' + (ss < 10 ? '0' : '') + ss });
     }
     tick();
     state.timer = setInterval(tick, 1000);
