@@ -7,7 +7,7 @@
   var TZ = 'Asia/Kolkata';
   var state = {
     lang: 'en', token: null, user: null, me: null, slots: null, slotsError: false,
-    day: null, slot: null, form: { gender: '', mode: 'clinic', consent: false },
+    day: null, slot: null, form: { gender: '', mode: 'clinic' },
     hold: null, done: null, busy: false, error: '', timer: null, patientView: false
   };
   var app = {}; // shared with admin.js
@@ -545,22 +545,17 @@
     var m = String(f.mobile || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
     if (!/^[6-9]\d{9}$/.test(m)) bad.push('mobile');
     if (!state.slot) bad.push('slot');
-    if (!f.consent) bad.push('consent');
     return bad;
   }
 
   function renderSubmit() {
-    var f = state.form;
     var box = h('div', { class: 'step', id: 'submitBox' });
     if (state.slotLost && !state.slot) add(box, h('p', { class: 'notice err', role: 'alert', text: t('eSLOT_TAKEN') }));
-    add(box, h('label', { class: 'consent', id: 'f-consent' },
-      h('input', { type: 'checkbox', checked: !!f.consent, onchange: function (e) { f.consent = e.target.checked; render(); } }),
-      h('span', {}, t('consent') + ' ', h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: '(' + t('consentLink') + ')' }))));
     if (state.slot) add(box, h('p', { class: 'muted', text: fmtDay(state.slot.date) + ', ' + fmtTime(state.slot.time) }));
     else add(box, h('p', { class: 'small muted', text: t('pickSlot') }));
     if (state.bad && state.bad.length) add(box, h('p', { class: 'notice err', id: 'formErr', role: 'alert', text: t('errFixAbove') }));
     add(box, h('button', {
-      class: 'btn btn-rose btn-block', type: 'button', disabled: state.busy || !f.consent || !state.slot,
+      class: 'btn btn-rose btn-block', type: 'button', disabled: state.busy || !state.slot,
       'aria-busy': state.busy ? 'true' : null, onclick: submitHold
     }, state.busy ? spinner() : null, state.busy ? t('submitting') : t('submit', { fee: (state.slots && state.slots.payment && state.slots.payment.fee) || 500 })));
     return box;
@@ -702,6 +697,8 @@
     if (bad.length) { state.error = t('pickSlot'); render(); return; }
     var f = state.form;
     state.busy = true; state.error = ''; render();
+    // consent: no tick box since 25 Dec (the owner's choice). Pressing Pay books the appointment, and the
+    // privacy policy says that booking is the patient's agreement; the server records that time (consentAt).
     api('hold', {
       name: f.name, age: Number(f.age), gender: f.gender, mobile: f.mobile, mode: f.mode, reason: f.reason || '',
       consent: true, date: state.slot.date, time: state.slot.time

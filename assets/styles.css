@@ -131,8 +131,6 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 #f-mode .choice span { white-space: nowrap; }
 @media (max-width: 359px) { #f-mode .choice span { padding: 9px 10px; } }
 #bookTitle:focus:not(:focus-visible) { outline: none; }
-.consent { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; }
-.consent input { width: 20px; height: 20px; margin-top: 3px; flex: none; }
 
 /* Slots */
 .days { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; }
