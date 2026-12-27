@@ -398,6 +398,8 @@
     }
     var d = st.data;
     if (!d) { el.appendChild(h('p', { class: 'muted', text: t('loading') })); return; }
+    // The admin page checks the admin data (not the slots), so the footer's sign-in total comes from here.
+    if (app.showSignIns) app.showSignIns(d.signIns);
     var fee = (d.payment && d.payment.fee) || 500;
     var nowIso = d.now;
     var pending = d.bookings.filter(function (b) { return b.status === 'PENDING'; }).sort(sortByStart);

@@ -99,6 +99,7 @@
     renderSignInButton();
     render();
     if (app.renderAdmin) app.renderAdmin();
+    if (state.signIns != null) showSignIns(state.signIns);
   }
 
   // ---------- Google sign-in ----------
@@ -232,11 +233,25 @@
     }, function (e) { state.error = errText(e); render(); });
   }
 
+  // ---------- sign-in counter (footer) ----------
+  // How many different Google accounts have signed in so far. The server sends only this number, with the
+  // slots and with the admin data; a new account changes the data version, so open pages update it.
+  function showSignIns(n) {
+    if (typeof n !== 'number') return;
+    state.signIns = n;
+    var el = $('signInCount');
+    if (!el) return;
+    el.hidden = !(n > 0);
+    el.textContent = t(n === 1 ? 'signIns1' : 'signInsN', { n: new Intl.NumberFormat(state.lang === 'hi' ? 'hi-IN' : 'en-IN').format(n) });
+  }
+  app.showSignIns = showSignIns;
+
   // ---------- slots ----------
   // Returns true when the slot the visitor had chosen has just been taken or closed.
   function applySlots(res) {
     state.slots = res;
     state.slotsVersion = res.version || '';
+    showSignIns(res.signIns);
     var days = res.days || [];
     if (!state.day || !days.some(function (d) { return d.date === state.day; })) state.day = days.length ? days[0].date : null;
     if (state.slot) {

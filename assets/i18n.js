@@ -32,6 +32,8 @@ window.IBHAN_I18N = {
     privacy: 'निजता नीति',
     terms: 'नियम व शर्तें',
     emergency: 'आपात स्थिति में 112 पर कॉल करें या नज़दीकी अस्पताल जाएँ।',
+    signIns1: 'अब तक 1 Google खाते से साइन इन किया गया है।',
+    signInsN: 'अब तक {n} Google खातों से साइन इन किया गया है।',
     signOut: 'साइन आउट',
     adminTitle: 'एडमिन',
 
@@ -250,6 +252,8 @@ window.IBHAN_I18N = {
     privacy: 'Privacy policy',
     terms: 'Terms',
     emergency: 'In an emergency, call 112 or go to the nearest hospital.',
+    signIns1: '1 Google account has signed in to this website so far.',
+    signInsN: '{n} Google accounts have signed in to this website so far.',
     signOut: 'Sign out',
     adminTitle: 'Admin',
 
